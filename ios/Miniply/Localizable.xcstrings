@@ -8057,6 +8057,36 @@
         }
       }
     },
+    "Wieder mitspielen" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Play again in order"
+          }
+        }
+      }
+    },
+    "Beim Weiterspielen überspringen" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skip when playing on"
+          }
+        }
+      }
+    },
+    "Wird beim Weiterspielen übersprungen" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skipped when playing on"
+          }
+        }
+      }
+    },
     "Nicht mehr vormerken" : {
       "localizations" : {
         "en" : {

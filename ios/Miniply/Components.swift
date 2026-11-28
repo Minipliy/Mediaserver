@@ -37,11 +37,14 @@ struct MediaRow: View {
     @EnvironmentObject private var personal: Personal
     /// In a `List` the system's swipe actions work and take the same gesture.
     var inList = false
+    /// The album, playlist or smart list this row belongs to: songs can be left out of it.
+    var collection: String? = nil
     var onPlay: (() -> Void)? = nil
     /// Builds the queue only on tap, for lists where it costs a look through the library.
     var queueOnPlay: ((Media) -> [Media])? = nil
     @State private var isSwiping = false
     private var isCurrent: Bool { playback.current?.id == media.id }
+    private var skipped: Bool { collection.map { personal.isSkipped(media, in: $0) } ?? false }
     private var subtitle: String {
         if media.kind == "file" { return byteLabel(media.bytes) }
         if let series = media.series { return [series, media.seasonGroup.map(displayName)].compactMap { $0 }.joined(separator: " · ") }
@@ -61,11 +64,15 @@ struct MediaRow: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(media.series == nil ? media.title : (model.episodeInfo(media)?.name ?? media.episodeTitle))
                             .font(.subheadline.weight(.medium))
-                            .foregroundStyle(isCurrent ? Color.mint : Color.primary)
+                            .foregroundStyle(isCurrent ? Color.mint : skipped ? Color.secondary : Color.primary)
                             .lineLimit(1)
                         Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 0)
+                    if skipped {
+                        Image(systemName: "forward.end").font(.caption2).foregroundStyle(.secondary)
+                            .accessibilityLabel(String(localized: "Wird beim Weiterspielen übersprungen"))
+                    }
                     if media.censored == true {
                         Text(String(localized: "zensiert"))
                             .font(.caption2.weight(.semibold)).foregroundStyle(.orange)
@@ -101,7 +108,7 @@ struct MediaRow: View {
                         .accessibilityLabel("Download \(Int((progress[media.id] ?? 0) * 100)) Prozent")
                 }
             }
-            MediaActionsMenu(media: media)
+            MediaActionsMenu(media: media, collection: collection)
         }
         .padding(.vertical, 1)
         .background(Color(.systemBackground).opacity(isSwiping ? 1 : 0))
@@ -171,6 +178,8 @@ struct MediaRow: View {
 /// "…" menu: infos, playlists, download, share, remove local copy.
 struct MediaActionsMenu: View {
     let media: Media
+    /// The album, playlist or smart list it is shown in, if any.
+    var collection: String? = nil
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var playback: PlayerModel
     @EnvironmentObject private var personal: Personal
@@ -190,6 +199,14 @@ struct MediaActionsMenu: View {
                 Button { playback.playNext(media, model: model) } label: { Label(String(localized: "Als Nächstes spielen"), systemImage: "text.line.first.and.arrowtriangle.forward") }
                 Button { playback.addToQueue(media, model: model) } label: { Label(String(localized: "Ans Ende der Warteschlange"), systemImage: "text.line.last.and.arrowtriangle.forward") }
                 AddToPlaylistMenu(tracks: [media], showCreate: $creatingPlaylist)
+                if let collection {
+                    // Stays in the list; only shuffle and the next song pass it by.
+                    Button { personal.setSkipped(media, in: collection, !personal.isSkipped(media, in: collection)) } label: {
+                        personal.isSkipped(media, in: collection)
+                            ? Label(String(localized: "Wieder mitspielen"), systemImage: "play.circle")
+                            : Label(String(localized: "Beim Weiterspielen überspringen"), systemImage: "forward.end")
+                    }
+                }
             }
             if media.kind == "video" {
                 SubtitleMenu(media: media)
@@ -435,7 +452,7 @@ struct CollectionPlayButtons: View {
         playback.applySettings(ofCollection: collection)
         if shown.shuffle {
             playback.playShuffled(tracks, model: model)
-        } else if let first = tracks.first {
+        } else if let first = playback.firstPlayable(tracks) {
             playback.play(first, in: tracks, model: model)
         }
     }

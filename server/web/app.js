@@ -11,7 +11,7 @@ const state = {
   token: null, items: [], byId: new Map(), meta: {}, albums: [], series: [], movies: [], songs: [], artists: [],
   seriesById: new Map(), episodeInfo: new Map(), seriesInfo: new Map(), movieInfo: new Map(), albumInfo: new Map(), artistInfo: new Map(),
   watched: new Map(), lastPlayed: new Map(), cursor: 0, progress: new Map(),
-  favorites: new Map(), plays: new Map(), ownPlays: new Map(), playlists: [], albumFavorite: new Map(),
+  favorites: new Map(), plays: new Map(), ownPlays: new Map(), playlists: [], albumFavorite: new Map(), skipped: new Map(),
   follows: { supported: false, loading: false, list: [] },
 };
 const art = new Map();
@@ -98,7 +98,7 @@ async function sync(changes = {}) {
     const answer = await json("/v1/personal/sync", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ device: device(), since: state.cursor, watched: changes.watched || [], favorites: changes.favorites || [],
-        plays: changes.plays || [], last_played: changes.lastPlayed || [] }),
+        plays: changes.plays || [], last_played: changes.lastPlayed || [], skipped: changes.skipped || [] }),
     });
     if (answer.cursor < state.cursor) { state.cursor = 0; return sync(changes); }
     for (const flag of answer.watched || []) {
@@ -109,6 +109,10 @@ async function sync(changes = {}) {
       const known = state.favorites.get(flag.id);
       if (!known || flag.at >= known.at) state.favorites.set(flag.id, flag);
     }
+    for (const flag of answer.skipped || []) {
+      const key = skipKey(flag.collection, flag.id), known = state.skipped.get(key);
+      if (!known || flag.at >= known.at) state.skipped.set(key, flag);
+    }
     for (const entry of answer.plays || []) state.plays.set(entry.id, entry.count);
     for (const entry of answer.last_played || []) {
       if ((state.lastPlayed.get(entry.id) || 0) < entry.at) state.lastPlayed.set(entry.id, entry.at);
@@ -117,6 +121,48 @@ async function sync(changes = {}) {
   } catch { /* ohne Abgleich weiter; die Bibliothek bleibt nutzbar */ }
 }
 const isWatched = (item) => state.watched.get(item.id)?.on === true;
+
+/// Songs, die in einem Album oder einer Playlist bleiben, aber beim Weiterspielen
+/// und bei Zufall übersprungen werden. Direkt angeklickt spielen sie trotzdem.
+const skipKey = (collection, id) => `${collection}\u001f${id}`;
+const isSkipped = (collection, id) => state.skipped.get(skipKey(collection, id))?.on === true;
+function setSkipped(collection, track, on) {
+  const flag = { collection, id: track.id, on, at: Date.now() / 1000 };
+  state.skipped.set(skipKey(collection, track.id), flag);
+  if (player.collection === collection && player.index >= 0) applySkips();
+  render();
+  sync({ skipped: [flag] });
+  toast(on ? `„${track.title}“ wird beim Weiterspielen übersprungen` : `„${track.title}“ spielt wieder mit`);
+}
+/// Spielt eine Sammlung ab `index` (oder zufällig) ohne die übersprungenen Songs; der angeklickte spielt immer.
+function playCollection(collection, tracks, index, random = false) {
+  const playable = tracks.filter((t) => !isSkipped(collection, t.id));
+  const start = random ? (playable.length ? playable : tracks)[Math.floor(Math.random() * (playable.length || tracks.length))] : tracks[index] ?? playable[0] ?? tracks[0];
+  if (!start) return;
+  const order = tracks.filter((t) => t === start || !isSkipped(collection, t.id));
+  const queue = random ? [start, ...shuffled(order.filter((t) => t !== start))] : order;
+  playAudio(queue, queue.indexOf(start), { collection, tracks });
+}
+/// Wurde während der Wiedergabe etwas übersprungen oder zurückgeholt, gilt es sofort für die kommenden Songs.
+function applySkips() {
+  const current = player.queue[player.index];
+  const collection = player.collection;
+  if (!current || !collection) return;
+  const ids = new Set(player.collectionTracks.map((t) => t.id));
+  const later = player.queue.slice(player.index + 1).filter((t) => !ids.has(t.id) || !isSkipped(collection, t.id));
+  const shown = new Set(player.queue.map((t) => t.id));
+  // Zurückgeholte Songs kommen an ihre Stelle im Album; schon vorbei ist schon vorbei.
+  const from = player.collectionTracks.findIndex((t) => t.id === current.id);
+  const order = new Map(player.collectionTracks.map((t, i) => [t.id, i]));
+  player.collectionTracks.forEach((track, position) => {
+    if (position <= from || shown.has(track.id) || isSkipped(collection, track.id)) return;
+    const at = later.findIndex((l) => (order.get(l.id) ?? -1) > position);
+    later.splice(at < 0 ? later.length : at, 0, track);
+    shown.add(track.id);
+  });
+  player.queue = [...player.queue.slice(0, player.index + 1), ...later];
+  renderQueue();
+}
 
 function setWatched(items, on) {
   const at = Date.now() / 1000;
@@ -357,15 +403,19 @@ function shelf(title, cards, moreHref) {
   const head = el("div", "shelf-head", text("h3", title), moreHref ? link(moreHref, "Alle anzeigen", "more") : null);
   return el("section", "shelf", head, el("div", "row", ...cards));
 }
-function trackList(tracks, { numbered = false, covers = false, extra = null, queueFor = null } = {}) {
+function trackList(tracks, { numbered = false, covers = false, extra = null, queueFor = null, collection = null } = {}) {
   const list = el("ul", "tracks");
   tracks.forEach((track, index) => {
-    const b = el("button", `track${covers ? " with-cover" : ""}`);
+    const skipped = collection && isSkipped(collection, track.id);
+    const b = el("button", `track${covers ? " with-cover" : ""}${skipped ? " skipped" : ""}`);
     b.type = "button"; b.dataset.id = track.id;
     b.append(covers ? cover(track.art, "small") : text("span", numbered ? String(track.track_number || index + 1) : String(index + 1), "num"));
     b.append(el("div", "", text("strong", track.title), text("span", [track.artist, covers ? track.album : null].filter(Boolean).join(" · "))), text("span", clock(track.duration), "time"));
-    b.addEventListener("click", () => queueFor ? playAudio(queueFor(track), 0) : playAudio(tracks, index));
-    list.append(el("li", "", b, moreButton(track.title, (anchor) => showMenu(anchor, [...trackActions(track), ...(extra ? [null, ...extra(track, index)] : [])]))));
+    if (skipped) b.title = "Wird beim Weiterspielen übersprungen";
+    b.addEventListener("click", () => queueFor ? playAudio(queueFor(track), 0) : collection ? playCollection(collection, tracks, index) : playAudio(tracks, index));
+    const skip = collection ? [null, skipped ? ["Wieder mitspielen", "play", () => setSkipped(collection, track, false)]
+      : ["Beim Weiterspielen überspringen", "playLast", () => setSkipped(collection, track, true)]] : [];
+    list.append(el("li", "", b, moreButton(track.title, (anchor) => showMenu(anchor, [...trackActions(track), ...skip, ...(extra ? [null, ...extra(track, index)] : [])]))));
   });
   return list;
 }
@@ -401,8 +451,8 @@ function albumActions(album) {
   const favorite = isFavoriteAlbum(album);
   return [
     [favorite ? "Kein Lieblingsalbum mehr" : "Lieblingsalbum", favorite ? "heartSlash" : "heartOutline", () => toggleAlbumFavorite(album)],
-    ["Abspielen", "play", () => playAudio(album.tracks, 0)],
-    ["Zufällig", "shuffle", () => playAudio(shuffled(album.tracks), 0)],
+    ["Abspielen", "play", () => playCollection(album.id, album.tracks, -1)],
+    ["Zufällig", "shuffle", () => playCollection(album.id, album.tracks, 0, true)],
     ["Als Nächstes spielen", "playNext", () => playNext(...album.tracks)],
     ["Ans Ende der Warteschlange", "playLast", () => addToQueue(...album.tracks)],
     ["Zur Playlist hinzufügen …", "playlistAdd", (anchor) => choosePlaylist(anchor, album.tracks)],
@@ -699,15 +749,15 @@ function musicTile(album) {
 }
 
 const AUTO_PLAYLISTS = {
-  lieblingssongs: { name: "Lieblingssongs", icon: "heart", colors: ["#ff6b8b", "#c2185b"],
+  lieblingssongs: { collection: "PlaylistFavorites", name: "Lieblingssongs", icon: "heart", colors: ["#ff6b8b", "#c2185b"],
     tracks: () => state.songs.filter((t) => isFavorite(t.id)) },
-  meistgehoert: { name: "Meistgehört", icon: "chart", colors: ["#66d4cf", "#1f7a8c"],
+  meistgehoert: { collection: "PlaylistMostPlayed", name: "Meistgehört", icon: "chart", colors: ["#66d4cf", "#1f7a8c"],
     tracks: () => state.songs.filter((t) => state.plays.get(t.id)).sort((a, b) => state.plays.get(b.id) - state.plays.get(a.id)).slice(0, 100) },
-  zuletzt: { name: "Zuletzt gespielt", icon: "clock", colors: ["#ffb347", "#d9534f"],
+  zuletzt: { collection: "PlaylistRecent", name: "Zuletzt gespielt", icon: "clock", colors: ["#ffb347", "#d9534f"],
     tracks: () => state.songs.filter((t) => state.lastPlayed.get(t.id)).sort((a, b) => state.lastPlayed.get(b.id) - state.lastPlayed.get(a.id)).slice(0, 100) },
-  wieder: { name: "Lange nicht gehört", icon: "clock", colors: ["#5bc0eb", "#2d6a8f"],
+  wieder: { collection: "AutoRediscover", name: "Lange nicht gehört", icon: "clock", colors: ["#5bc0eb", "#2d6a8f"],
     tracks: () => { const limit = Date.now() / 1000 - 30 * 86400; return state.songs.filter((t) => (state.plays.get(t.id) || 0) >= 3 && (state.lastPlayed.get(t.id) || 0) < limit).sort((a, b) => state.plays.get(b.id) - state.plays.get(a.id)).slice(0, 100); } },
-  neu: { name: "Neu hinzugefügt", icon: "sparkle", colors: ["#8e7dff", "#4a3fb5"],
+  neu: { collection: "AutoNewlyAdded", name: "Neu hinzugefügt", icon: "sparkle", colors: ["#8e7dff", "#4a3fb5"],
     tracks: () => [...state.songs].sort((a, b) => (b.added || b.modified) - (a.added || a.modified)).slice(0, 100) },
 };
 function allPlaylists() {
@@ -735,10 +785,12 @@ function playlistCard(list) {
 function playlistView(id) {
   const list = allPlaylists().find((entry) => entry.id === id);
   if (!list) return [emptyNote("Playlist nicht gefunden.")];
+  // Dieselben Namen wie in der App, damit übersprungene Songs überall gelten.
+  const collection = list.auto ? list.auto.collection : list.id;
   const picture = mosaic(list); picture.classList.add("hero-mosaic");
   const total = list.tracks.reduce((sum, t) => sum + (t.duration || 0), 0);
   const head = hero({ art: null, title: list.name, accent: list.auto ? "Automatische Playlist" : "Playlist", meta: [`${list.tracks.length} Titel`, minutes(total)].filter(Boolean).join(" · "),
-    actions: list.tracks.length ? [playButton("Abspielen", () => playAudio(list.tracks, 0)), shuffleButton(() => playAudio(shuffled(list.tracks), 0))] : [] });
+    actions: list.tracks.length ? [playButton("Abspielen", () => playCollection(collection, list.tracks, -1)), shuffleButton(() => playCollection(collection, list.tracks, 0, true))] : [] });
   head.firstChild.replaceWith(picture);
   const own = state.playlists.find((entry) => entry.id === id);
   const buttons = [];
@@ -758,7 +810,7 @@ function playlistView(id) {
     savePlaylist(own, { media_ids: ids }).then(() => toast(`„${track.title}“ entfernt`));
   }]] : null;
   return [backdrop(list.tracks.find((t) => t.art)?.art), navBar("#musik/playlists", "Playlists", ...buttons), head,
-    list.tracks.length ? trackList(list.tracks, { covers: true, extra }) : emptyNote(list.auto === AUTO_PLAYLISTS.lieblingssongs ? "Markiere Songs im großen Player mit dem Herz." : own ? "Noch leer. Füge Titel über „…“ → „Zur Playlist hinzufügen“ hinzu." : "Noch leer.")];
+    list.tracks.length ? trackList(list.tracks, { covers: true, extra, collection }) : emptyNote(list.auto === AUTO_PLAYLISTS.lieblingssongs ? "Markiere Songs im großen Player mit dem Herz." : own ? "Noch leer. Füge Titel über „…“ → „Zur Playlist hinzufügen“ hinzu." : "Noch leer.")];
 }
 
 // MARK: Playlists bearbeiten
@@ -879,8 +931,8 @@ function albumView(id) {
   return [backdrop(album.cover), navBar("#musik/alben", "Alben", heart, more),
     hero({ art: album.cover, title: album.title, accent: album.artist ? artistLink(album.artist) : null,
       meta: [album.info?.genre, album.info?.year, `${album.tracks.length} Titel`, minutes(total)].filter(Boolean).join(" · "),
-      actions: [playButton("Abspielen", () => playAudio(album.tracks, 0)), shuffleButton(() => playAudio(shuffled(album.tracks), 0))] }),
-    description(album.info?.description), trackList(album.tracks, { numbered: true }),
+      actions: [playButton("Abspielen", () => playCollection(album.id, album.tracks, -1)), shuffleButton(() => playCollection(album.id, album.tracks, 0, true))] }),
+    description(album.info?.description), trackList(album.tracks, { numbered: true, collection: album.id }),
     album.info?.copyright ? text("p", album.info.copyright, "copyright") : null];
 }
 /// Zurück links, Knöpfe rechts: die Leiste oben auf Detailseiten der App.
@@ -1242,7 +1294,7 @@ function render() {
 
 // MARK: Musik
 
-const player = { queue: [], index: -1, generation: 0, shuffle: false, repeat: "off", lyricLines: [] };
+const player = { queue: [], index: -1, generation: 0, shuffle: false, repeat: "off", lyricLines: [], collection: null, collectionTracks: [] };
 const audio = () => $("audio");
 
 async function ticketURL(media) {
@@ -1250,9 +1302,12 @@ async function ticketURL(media) {
   return ticket.path;
 }
 
-async function playAudio(queue, index) {
+/// `from`: das Album oder die Playlist, aus der die Warteschlange stammt; sonst ist es keine Sammlung mehr.
+async function playAudio(queue, index, from) {
   if (!queue.length) return;
   closeVideo();
+  if (from) { player.collection = from.collection; player.collectionTracks = from.tracks; }
+  else if (queue !== player.queue) { player.collection = null; player.collectionTracks = []; }
   player.queue = queue; player.index = index;
   const generation = ++player.generation;
   const track = queue[index];

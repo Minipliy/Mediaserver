@@ -39,6 +39,12 @@ final class AnswerStore: @unchecked Sendable {
 
 /// Refuse cross-origin redirects so a download cannot forward its Bearer token.
 private final class RedirectGuard: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        if let decision = HomeTrust.decide(challenge) { completionHandler(decision.0, decision.1) }
+        else { completionHandler(.performDefaultHandling, nil) }
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest,
@@ -112,6 +118,15 @@ final class API {
             if http.statusCode == 401 { throw MiniplyError.unauthorized }
             throw MiniplyError.server(http.statusCode)
         }
+    }
+
+    /// Whether the server answers at all, within a short time: used to find out
+    /// whether the server at home is reachable on this network.
+    func reachable(within seconds: Double = 2) async -> Bool {
+        guard var request = try? request("/healthz") else { return false }
+        request.timeoutInterval = seconds
+        guard let (_, response) = try? await session.data(for: request) else { return false }
+        return (response as? HTTPURLResponse)?.statusCode == 200
     }
 
     /// Lists answered with a fingerprint by the server (see `AnswerStore`).

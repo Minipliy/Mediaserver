@@ -438,7 +438,14 @@ final class DownloadManager: NSObject, URLSessionDownloadDelegate {
         completionHandler(nil)
     }
 
-    nonisolated func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+    /// The server at home: trusted by its certificate's fingerprint (`HomeTrust`).
+    nonisolated func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                               completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        if let decision = HomeTrust.decide(challenge) { completionHandler(decision.0, decision.1) }
+        else { completionHandler(.performDefaultHandling, nil) }
+    }
+
+        nonisolated func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
         DispatchQueue.main.async { [weak self] in
             self?.notify()
             self?.backgroundCompletion?()

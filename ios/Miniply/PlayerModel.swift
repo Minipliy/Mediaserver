@@ -33,6 +33,8 @@ final class PlayerModel: ObservableObject {
     /// The album or playlist now playing, if it was started from one: shuffle and
     /// repeat changed in the player belong to it and show on its page at once.
     @Published private(set) var activeCollection: String?
+    /// The whole album or playlist playing, also the songs left out of the order.
+    private var collectionTracks: [Media] = []
     /// Set by `applySettings` right before the collection's own `play`.
     private var collectionStarting = false
     @Published private(set) var queue: [Media] = []
@@ -60,6 +62,10 @@ final class PlayerModel: ObservableObject {
     private var index = 0
     private var generation = UUID()
     private var api: API?
+    /// Streams always use the usual address: AVPlayer accepts only certificates
+    /// the system trusts, not the home server's own one. Downloads, the song
+    /// cache and everything else do use the shortcut at home.
+    private var streamingAPI: API? { model?.serverAPI ?? api }
     private weak var model: AppModel?
     private var timer: Any?
     private var status: NSKeyValueObservation?
@@ -339,7 +345,9 @@ final class PlayerModel: ObservableObject {
             fadeInNext = false
             let waiting = media.kind == "audio" ? upNext.filter { queuedIDs.contains($0.id) && $0.id != media.id } : []
             queuedIDs = Set(waiting.map(\.id))
-            originalQueue = queue.isEmpty ? [media] : queue
+            collectionTracks = activeCollection != nil ? queue : []
+            // Songs left out of this album or playlist do not play on by themselves; one tapped does.
+            originalQueue = (queue.isEmpty ? [media] : queue).filter { !skippedHere.contains($0.id) || $0.id == media.id }
             let order = shuffle && media.kind == "audio" ? Self.shuffled(originalQueue, first: media) : originalQueue
             self.queue = Self.placing(waiting, after: media, in: order)
         } else {
@@ -357,7 +365,7 @@ final class PlayerModel: ObservableObject {
         phase = isRetry ? String(localized: "Verbindung wird wiederhergestellt …") : model.localURL(media) != nil ? String(localized: "Datei wird geöffnet …") : String(localized: "Verbindung zum Server …")
         error = nil
         progressNotice = nil
-        let selectedAPI = api
+        let selectedAPI = streamingAPI
         let selectedPrefix = progressPrefix
         preparation = Task {
             do {
@@ -481,7 +489,7 @@ final class PlayerModel: ObservableObject {
               preloadLead > 0, isPlaying, positionReady, duration > 0, duration - seconds <= preloadLead else { return }
         let local = model.localURL(target) ?? StreamCache.shared.file(for: target, scope: model.downloadScope)
         if local == nil, !network.online || network.constrained || StreamPolicy.blocks(kind: target.kind, on: network) { return }
-        let selectedAPI = api
+        let selectedAPI = streamingAPI
         let expected = generation
         let buffer = StreamPolicy.forwardBuffer(network)
         // Within an album played in order the songs run into each other: no fade between them.
@@ -1083,9 +1091,47 @@ final class PlayerModel: ObservableObject {
         guard let activeCollection else { return }
         CollectionPlayback(shuffle: shuffle, repeatValue: repeatMode.rawValue).save(activeCollection)
     }
+    /// Songs left out of the album or playlist playing (shuffle, next song).
+    private var skippedHere: Set<String> {
+        activeCollection.flatMap { personal?.skipped[$0] } ?? []
+    }
+
+    /// Where an album or playlist starts: its first song that is not left out.
+    func firstPlayable(_ tracks: [Media]) -> Media? {
+        tracks.first { !skippedHere.contains($0.id) } ?? tracks.first
+    }
+
+    /// A song was left out or taken back while its album or playlist plays:
+    /// the order changes at once. Songs put in the queue by hand stay.
+    func applySkips() {
+        guard let current, current.kind == "audio", activeCollection != nil, !collectionTracks.isEmpty else { return }
+        let hidden = skippedHere
+        let allowed = collectionTracks.filter { !hidden.contains($0.id) || $0.id == current.id }
+        let allowedIDs = Set(allowed.map(\.id))
+        let collectionIDs = Set(collectionTracks.map(\.id))
+        let waiting = upNext.filter { queuedIDs.contains($0.id) }
+        let extra = originalQueue.filter { !collectionIDs.contains($0.id) }
+        originalQueue = allowed + extra
+        if shuffle {
+            // Keep the random order so far; a song taken back comes somewhere later.
+            var order = queue.filter { allowedIDs.contains($0.id) || queuedIDs.contains($0.id) || !collectionIDs.contains($0.id) }
+            let position = (order.firstIndex { $0.id == current.id } ?? 0) + 1
+            for media in allowed where !order.contains(where: { $0.id == media.id }) {
+                order.insert(media, at: Int.random(in: min(position, order.count)...order.count))
+            }
+            queue = order
+        } else {
+            queue = Self.placing(waiting, after: current, in: originalQueue)
+        }
+        index = queue.firstIndex(where: { $0.id == current.id }) ?? 0
+        syncPreload()
+        saveQueue()
+    }
+
     /// Play a list in random order, e.g. "Zufallswiedergabe" on an album.
     func playShuffled(_ tracks: [Media], model: AppModel) {
-        guard let first = tracks.randomElement() else { return }
+        let candidates = tracks.filter { !skippedHere.contains($0.id) }
+        guard let first = (candidates.isEmpty ? tracks : candidates).randomElement() else { return }
         setShuffle(true, remember: collectionStarting)
         play(first, in: tracks, model: model)
     }
@@ -1224,7 +1270,7 @@ final class PlayerModel: ObservableObject {
         subtitleTask?.cancel(); subtitleCues = []; activeSubtitle = nil
         sleepDeadline = nil; sleepAtTrackEnd = false; fadeInNext = false
         UserDefaults.standard.removeObject(forKey: progressPrefix + "session")
-        current = nil; queue = []; originalQueue = []; queuedIDs = []; artwork = nil; seconds = 0; duration = 0; preparing = false; phase = nil; positionReady = false
+        current = nil; queue = []; originalQueue = []; collectionTracks = []; queuedIDs = []; artwork = nil; seconds = 0; duration = 0; preparing = false; phase = nil; positionReady = false
         isPlaying = false; buffering = false
         api = nil; progressNotice = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil

@@ -155,7 +155,7 @@ struct RootView: View {
         .task {
             uploads.onFinished = { await model.refresh() }
             await uploads.restore()
-            personal.api = model.api
+            personal.api = model.serverAPI
             await model.refresh()
             // Without a saved library it was not known before the first answer.
             playback.restoreSession(model: model)
@@ -164,7 +164,7 @@ struct RootView: View {
         }
         .onChange(of: model.connection) { _, connection in
             if connection == nil { uploads.connectionRemoved() }
-            personal.api = model.api
+            personal.api = model.serverAPI
             Task { await personal.sync() }
         }
         .onAppear {
@@ -172,6 +172,7 @@ struct RootView: View {
             playback.restoreSession(model: model)
             model.watchedIDs = { [weak personal] in personal?.watched ?? [] }
         }
+        .onChange(of: personal.skipped) { _, _ in playback.applySkips() }
         .onChange(of: personal.watched) { _, watched in
             model.removeWatchedDownloads(watched: watched, playing: playback.current?.id)
             Task { await model.runAutoDownloads() }
@@ -698,7 +699,7 @@ struct PlaylistDetail: View {
             }
             Section {
                 ForEach(rows.indices, id: \.self) { index in
-                    MediaRow(media: rows[index].1, queue: list, inList: true) {
+                    MediaRow(media: rows[index].1, queue: list, inList: true, collection: id) {
                         playback.applySettings(ofCollection: id)
                         personal.recordPlaylistPlay(id)
                     }

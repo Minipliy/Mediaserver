@@ -25,10 +25,12 @@ extension UIImage {
 final class AppModel {
     var connection: Connection? = Connection(baseURL: URL(string: "https://playback-\(UUID().uuidString.lowercased()).invalid")!, token: UUID().uuidString)
     var api: API? = nil
+    var serverAPI: API? { api }
     var brokenIDs: Set<String> = []
     var fixtures: [String: String] = [:]
     var streamOnly: Set<String> = []
     var mediaByID: [String: Media] = [:]
+    var seriesGroups: [SeriesGroup] = []
     func savedSubtitle(_ subtitle: SubtitleRef) -> String? { nil }
     var downloadScope: String { connection?.baseURL.host ?? "" }
     func localURL(_ media: Media) -> URL? {
@@ -193,6 +195,48 @@ struct PlaybackTestApp: App {
             expect(player.error == nil && player.player.currentItem?.status == .readyToPlay && advanced,
                    "External " + file + " plays despite incompatible source extension")
             player.stop()
+        }
+        // Songs left out of an album: they stay in it, but do not play on by themselves.
+        do {
+            let suite = "skips-\(UUID().uuidString)"
+            let skipStore = UserDefaults(suiteName: suite)!
+            defer { skipStore.removePersistentDomain(forName: suite) }
+            let skipper = Personal(defaults: skipStore, key: "skips")
+            player.personal = skipper
+            let c = media("c"), d = media("d")
+            let album = [a, b, c, d]
+            func ids(_ list: [Media]) -> [String] { list.map(\.id) }
+            player.setShuffle(false, remember: false)
+            skipper.setSkipped(b, in: "album-x", true)
+            expect(Personal(defaults: skipStore, key: "skips").isSkipped(b, in: "album-x"), "Left-out songs survive a restart")
+            player.applySettings(ofCollection: "album-x")
+            player.play(player.firstPlayable(album)!, in: album, model: model)
+            expect(ids(player.queue) == ids([a, c, d]), "A left-out song does not play on in its album")
+            player.applySettings(ofCollection: "album-x")
+            player.play(b, in: album, model: model)
+            expect(player.current?.id == b.id && ids(player.queue) == ids(album), "Tapped directly, a left-out song plays")
+            skipper.setSkipped(c, in: "album-x", true)
+            player.applySkips()
+            expect(ids(player.queue) == ids([a, b, d]), "Leaving a song out while the album plays applies at once")
+            player.addToQueue(c, model: model)
+            expect(player.queue.contains { $0.id == c.id }, "Put in the queue by hand, a left-out song plays")
+            skipper.setSkipped(c, in: "album-x", false)
+            player.applySkips()
+            expect(ids(player.queue) == ids(album), "A song taken back plays on again")
+            skipper.setSkipped(a, in: "album-x", true)
+            expect(player.firstPlayable(album)?.id == c.id || player.firstPlayable(album)?.id == d.id,
+                   "The album starts with its first song that is not left out")
+            player.applySettings(ofCollection: "other")
+            player.play(a, in: album, model: model)
+            // (The song queued by hand above stays next, so only what plays counts here.)
+            expect(Set(ids(player.queue)) == Set(ids(album)), "Left out of one album does not mean left out of another list")
+            player.applySettings(ofCollection: "album-x")
+            player.playShuffled(album, model: model)
+            expect(player.current.map { ![a.id, b.id].contains($0.id) } == true && !player.queue.contains { [a.id, b.id].contains($0.id) },
+                   "Shuffle passes left-out songs by")
+            player.stop()
+            player.setShuffle(false, remember: false)
+            player.personal = nil
         }
         // Shared favourites and statistics, without a server.
         let suite = "personal-\(UUID().uuidString)"

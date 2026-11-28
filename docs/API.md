@@ -38,6 +38,7 @@ Eine persönliche Bibliothek mit einem gemeinsamen API-Token. Kein Mehrbenutzers
 | PUT | `/v1/progress/{id}` | `{seconds:42.5, updated_at?}` speichern, dann 204. `updated_at` (Unix-Sekunden) ist, wann das Gerät die Stelle gespeichert hat, auch offline lange vorher; es gilt immer die neueste Stelle, ein später nachgereichter älterer Stand überschreibt also keinen neueren. Ohne Angabe gilt „jetzt“, Zeiten in der Zukunft werden auf jetzt begrenzt |
 | GET | `/v1/music/follows` | `{follows:[{name,since}], loading}`: Künstler, denen gefolgt wird. `loading` heißt, der Musik-Dienst ist eingerichtet und lädt Neues |
 | POST | `/v1/music/follows` | `{name, follow}` folgt (true) oder entfolgt (false); Antwort wie GET. Höchstens 500 Künstler. Der Server prüft alle 6 Stunden die Veröffentlichungen im iTunes-Katalog und legt für alles, was seit dem Tag des Folgens erschienen ist, einen Musik-Auftrag an (je Veröffentlichung einmal) |
+| GET | `/v1/home` | `{address, fingerprint}`: wo der Server im Heimnetz direkt erreichbar ist (`https://192.168.178.42:8443`) und der SHA-256-Fingerabdruck seines eigenen Zertifikats; 404 wenn `MINIPLY_HOME_BIND` nicht gesetzt ist |
 
 `/v1/library`, `/v1/metadata`, `/v1/playlists` und `/v1/music/follows` senden ein `ETag`. Wer es als `If-None-Match` zurückschickt, bekommt bei unveränderter Antwort `304 Not Modified` ohne Inhalt.
 
@@ -61,7 +62,7 @@ Hat ein Video eine gültige Kopie aus `scripts/prepare-hls.py`, enthält es `hls
 
 ## Abgleich zwischen Geräten
 
-`POST /v1/personal/sync` nimmt `{device, since, favorites, watched, plays, last_played}` mit den Änderungen des Geräts und liefert `cursor` sowie alles, was sich seit `since` geändert hat. `since` ist der `cursor` der letzten Antwort, 0 fordert alles an. Ist `cursor` kleiner als `since`, hat der Server seinen Stand verloren, und das Gerät sendet alles neu. Bei `favorites` und `watched` (`{id,on,at}`) gewinnt die neueste Änderung, auch beim Entfernen. `plays` (`{id,count}`) zählt je Gerät und liefert die Summe. `last_played` (`{id,at}`) behält den neuesten Wert.
+`POST /v1/personal/sync` nimmt `{device, since, favorites, watched, plays, last_played, skipped}` mit den Änderungen des Geräts und liefert `cursor` sowie alles, was sich seit `since` geändert hat. `since` ist der `cursor` der letzten Antwort, 0 fordert alles an. Ist `cursor` kleiner als `since`, hat der Server seinen Stand verloren, und das Gerät sendet alles neu. Bei `favorites` und `watched` (`{id,on,at}`) gewinnt die neueste Änderung, auch beim Entfernen. `plays` (`{id,count}`) zählt je Gerät und liefert die Summe. `last_played` (`{id,at}`) behält den neuesten Wert. `skipped` (`{collection,id,on,at}`) sind Songs, die in einem Album, einer Playlist oder automatischen Liste bleiben, aber beim Weiterspielen und bei Zufall übersprungen werden; `collection` ist der Schlüssel des Albums (`album_key`), die Playlist-ID oder der Name der automatischen Liste (`PlaylistFavorites`, `PlaylistMostPlayed`, `PlaylistRecent`, `AutoRediscover`, `AutoNewlyAdded`). Auch hier gewinnt die neueste Änderung.
 
 ## Löschen
 

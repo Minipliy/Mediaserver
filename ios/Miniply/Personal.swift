@@ -59,6 +59,8 @@ final class Personal: ObservableObject {
         var syncServer: String?
         var lastPlaylists: [String: Double]?
         var lastAlbums: [String: Double]?
+        var skipFlags: [String: PersonalSkipFlag]?
+        var dirtySkips: Set<String>?
     }
 
     @Published private(set) var favorites: Set<String> = []
@@ -70,6 +72,10 @@ final class Personal: ObservableObject {
     @Published private(set) var lastPlaylists: [String: Double] = [:]
     @Published private(set) var lastAlbums: [String: Double] = [:]
     @Published private(set) var syncState = SyncState.unknown
+    /// Per album, playlist or smart list: songs left out when it plays on by itself.
+    @Published private(set) var skipped: [String: Set<String>] = [:]
+    private var skipFlags: [String: PersonalSkipFlag] = [:]
+    private var dirtySkips: Set<String> = []
     private var favoriteFlags: [String: PersonalFlag] = [:]
     private var watchedFlags: [String: PersonalFlag] = [:]
     /// Plays on this device; only these are reported as its own.
@@ -80,7 +86,7 @@ final class Personal: ObservableObject {
     private var dirtyPlays: Set<String> = []
     private var syncCursor: Int64 = 0
     private var syncServer: String?
-    var pendingChanges: Int { dirtyFavorites.count + dirtyWatched.count + dirtyPlays.count }
+    var pendingChanges: Int { dirtyFavorites.count + dirtyWatched.count + dirtyPlays.count + dirtySkips.count }
     private static let finishedShare = 0.93
     private let key: String
     private let defaults: UserDefaults
@@ -119,6 +125,9 @@ final class Personal: ObservableObject {
         syncServer = snapshot.syncServer
         lastPlaylists = snapshot.lastPlaylists ?? [:]
         lastAlbums = snapshot.lastAlbums ?? [:]
+        skipFlags = snapshot.skipFlags ?? [:]
+        dirtySkips = snapshot.dirtySkips ?? []
+        skipped = Self.skippedSets(skipFlags)
     }
 
     private func save(sync: Bool = true) {
@@ -126,7 +135,7 @@ final class Personal: ObservableObject {
                                 favoriteFlags: favoriteFlags, watchedFlags: watchedFlags, ownPlays: ownPlays,
                                 dirtyFavorites: dirtyFavorites, dirtyWatched: dirtyWatched, dirtyPlays: dirtyPlays,
                                 syncCursor: syncCursor, syncServer: syncServer, lastPlaylists: lastPlaylists,
-                                lastAlbums: lastAlbums)
+                                lastAlbums: lastAlbums, skipFlags: skipFlags, dirtySkips: dirtySkips)
         if let data = try? JSONEncoder().encode(snapshot) { defaults.set(data, forKey: key) }
         if sync { scheduleSync() }
     }
@@ -166,9 +175,10 @@ final class Personal: ObservableObject {
         let sentPlays = ownPlays
         let sentTimes = dirtyPlays.compactMap { id in lastPlayed[id].map { PersonalLastPlayed(id: id, at: $0) } }
         let sentCounts = dirtyPlays.compactMap { id in ownPlays[id].map { PersonalPlayCount(id: id, count: $0) } }
+        let sentSkips = dirtySkips.compactMap { skipFlags[$0] }
         let since = syncCursor
         let request = PersonalSyncRequest(device: device, since: since, favorites: sentFavorites, watched: sentWatched,
-                                          plays: sentCounts, lastPlayed: sentTimes)
+                                          plays: sentCounts, lastPlayed: sentTimes, skipped: sentSkips)
         do {
             guard let merged = try await api.syncPersonal(request) else { syncState = .unsupported; return false }
             guard api.connection == self.api?.connection else { return false }
@@ -178,6 +188,8 @@ final class Personal: ObservableObject {
             }
             for flag in sentFavorites where favoriteFlags[flag.id] == flag { dirtyFavorites.remove(flag.id) }
             for flag in sentWatched where watchedFlags[flag.id] == flag { dirtyWatched.remove(flag.id) }
+            // An older server drops them: they stay marked and go along later.
+            if merged.skipped != nil { for flag in sentSkips where skipFlags[flag.key] == flag { dirtySkips.remove(flag.key) } }
             let sentTime = Dictionary(uniqueKeysWithValues: sentTimes.map { ($0.id, $0.at) })
             for id in dirtyPlays where ownPlays[id] == sentPlays[id] && lastPlayed[id] == sentTime[id] { dirtyPlays.remove(id) }
             syncCursor = merged.cursor
@@ -193,6 +205,7 @@ final class Personal: ObservableObject {
         dirtyFavorites = Set(favoriteFlags.keys)
         dirtyWatched = Set(watchedFlags.keys)
         dirtyPlays = Set(ownPlays.keys).union(lastPlayed.keys)
+        dirtySkips = Set(skipFlags.keys)
     }
 
     func apply(_ merged: PersonalSyncResponse, sentPlays: [String: Int]) {
@@ -202,6 +215,9 @@ final class Personal: ObservableObject {
         if nextFavorites != favorites { favorites = nextFavorites }
         let nextWatched = Set(watchedFlags.values.filter(\.on).map(\.id))
         if nextWatched != watched { watched = nextWatched }
+        for flag in merged.skipped ?? [] { skipFlags[flag.key] = skipFlags[flag.key]?.merged(with: flag) ?? flag }
+        let nextSkipped = Self.skippedSets(skipFlags)
+        if nextSkipped != skipped { skipped = nextSkipped }
         var counts = playCounts
         for play in merged.plays {
             // Plays since the request was sent are not in the server's sum yet.
@@ -337,6 +353,25 @@ final class Personal: ObservableObject {
     // MARK: Watched episodes and films
 
     func isWatched(_ media: Media) -> Bool { watched.contains(media.id) }
+
+    // MARK: Songs left out of a collection
+
+    func isSkipped(_ media: Media, in collection: String) -> Bool { skipped[collection]?.contains(media.id) == true }
+
+    func setSkipped(_ media: Media, in collection: String, _ value: Bool) {
+        guard value != isSkipped(media, in: collection) else { return }
+        let flag = PersonalSkipFlag(collection: collection, id: media.id, on: value, at: Date().timeIntervalSince1970)
+        skipFlags[flag.key] = flag
+        dirtySkips.insert(flag.key)
+        skipped = Self.skippedSets(skipFlags)
+        save()
+    }
+
+    private static func skippedSets(_ flags: [String: PersonalSkipFlag]) -> [String: Set<String>] {
+        var sets: [String: Set<String>] = [:]
+        for flag in flags.values where flag.on { sets[flag.collection, default: []].insert(flag.id) }
+        return sets
+    }
     func setWatched(_ media: Media, _ value: Bool) {
         guard value != watched.contains(media.id) else { return }
         mark(media, watched: value)

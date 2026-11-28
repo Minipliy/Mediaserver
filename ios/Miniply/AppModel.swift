@@ -65,7 +65,16 @@ final class AppModel: ObservableObject {
     @Published private(set) var lastRefresh: Date?
     @Published var error: String?
     @Published var notice: String?
-    private(set) var api: API?
+    /// The server's usual address (for example behind a VPS).
+    private(set) var serverAPI: API?
+    /// The same server directly in the home network, while it is reachable there.
+    private var homeAPI: API?
+    /// Whatever is fastest right now: at home the server directly, else its usual address.
+    var api: API? { homeAPI ?? serverAPI }
+    /// The app talks to the server directly in the home network.
+    @Published private(set) var atHome = false
+    /// After a failed request at home: the next check uses the usual address.
+    private var skipHomeOnce = false
     private(set) var revision = UUID()
     private var refreshRevision = UUID()
     private var playlistRevision = UUID()
@@ -85,7 +94,7 @@ final class AppModel: ObservableObject {
         DownloadManager.shared.restore()
         connection = Keychain.load()
         if let connection {
-            api = API(connection)
+            serverAPI = API(connection)
             loadCache()
         }
     }
@@ -218,7 +227,8 @@ final class AppModel: ObservableObject {
             try Keychain.save(next)
             revision = UUID()
             connection = next
-            api = candidate
+            serverAPI = candidate
+            leaveHome()
             setLibrary([]); playlists = []; offline = []; offlineByID = [:]; storage = nil; notice = nil
             autoDownloads = AutoDownloadSettings(); pausedDownloads = []; waitingDownloads = []
             metadata = LibraryMetadata()
@@ -239,7 +249,7 @@ final class AppModel: ObservableObject {
         Keychain.delete()
         operations.removeAll(); loading = false; error = nil
         playlistMutationInProgress = false; playlistRevision = UUID()
-        api = nil; connection = nil
+        serverAPI = nil; connection = nil; leaveHome()
         setLibrary([]); playlists = []; offline = []; offlineByID = [:]; storage = nil; downloading = []; DownloadProgress.shared.update([:]); queuedDownloads = []; notice = nil
         autoDownloads = AutoDownloadSettings(); pausedDownloads = []; waitingDownloads = []
         follows = []; followsSupported = false; followsLoaded = false
@@ -253,6 +263,11 @@ final class AppModel: ObservableObject {
         let previous = network
         network = state
         guard connection != nil, state != previous else { return }
+        // Another network: the server at home may be there or gone.
+        if state.interface != previous.interface || state.expensive != previous.expensive {
+            leaveHome()
+            Task { await checkHome() }
+        }
         if !state.online {
             isOffline = true
             serverStatus = .noInternet
@@ -280,7 +295,70 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: Shortcut at home
+
+    private var homeRoute: HomeRoute? {
+        get { UserDefaults.standard.data(forKey: "mediaserver.home." + downloadScope).flatMap { try? JSONDecoder().decode(HomeRoute.self, from: $0) } }
+        set {
+            let key = "mediaserver.home." + downloadScope
+            if let newValue, let data = try? JSONEncoder().encode(newValue) { UserDefaults.standard.set(data, forKey: key) }
+            else { UserDefaults.standard.removeObject(forKey: key) }
+        }
+    }
+
+    /// On Wi-Fi or a cable, use the server directly when it answers there; its
+    /// certificate is trusted by the fingerprint the server named before.
+    func checkHome() async {
+        if skipHomeOnce { skipHomeOnce = false; leaveHome(); return }
+        guard let connection, let route = homeRoute, network.online, !network.expensive,
+              ["wifi", "wiredEthernet"].contains(network.interface) else { leaveHome(); return }
+        HomeTrust.pin(route.address, fingerprint: route.fingerprint)
+        let candidate = homeAPI?.connection.baseURL == route.address ? homeAPI! : API(Connection(baseURL: route.address, token: connection.token))
+        if await candidate.reachable(), self.connection == connection {
+            homeAPI = candidate
+            if !atHome { atHome = true }
+        } else {
+            leaveHome()
+        }
+    }
+
+    private func leaveHome() {
+        homeAPI = nil
+        if atHome { atHome = false }
+    }
+
+    /// Remembers where the server is at home, if it offers that.
+    private func learnHomeRoute(from api: API) async {
+        do {
+            let route: HomeRoute = try await api.get("/v1/home")
+            guard route.address.scheme == "https", route.fingerprint.count == 64 else { return }
+            homeRoute = route
+        } catch MiniplyError.server(404) {
+            homeRoute = nil
+            leaveHome()
+        } catch {}
+    }
+
+    private var latestRefresh: Task<Void, Never>?
+
+    /// Loads the library. When another refresh takes over in the meantime (the
+    /// network came back, say), this one waits for it, so whoever waits sees
+    /// the current library afterwards.
     func refresh() async {
+        let task = Task { await loadLibrary() }
+        latestRefresh = task
+        await withTaskCancellationHandler {
+            var awaited = task
+            await awaited.value
+            while let latest = latestRefresh, latest != awaited, !Task.isCancelled {
+                awaited = latest
+                await latest.value
+            }
+        } onCancel: { task.cancel() }
+    }
+
+    private func loadLibrary() async {
+        await checkHome()
         guard let api else { return }
         let expected = revision
         let requestID = UUID()
@@ -313,6 +391,8 @@ final class AppModel: ObservableObject {
             serverStatus = all.isEmpty ? .emptyLibrary : .ok
             notice = scanErrors > 0 ? String(localized: "Beim Scan wurden \(scanErrors) Einträge übersprungen. Details im Serverprotokoll prüfen.") : nil
             persistCache()
+            await learnHomeRoute(from: api)
+            if homeAPI == nil { await checkHome() }
             await DownloadManager.shared.resumeInterrupted(scope: downloadScope) { try api.downloadRequest($0) }
             await startWaitingDownloads()
             await runAutoDownloads()
@@ -330,6 +410,13 @@ final class AppModel: ObservableObject {
             let offlineCodes: [URLError.Code] = [.notConnectedToInternet, .cannotConnectToHost, .cannotFindHost,
                                                   .dnsLookupFailed, .networkConnectionLost, .timedOut, .dataNotAllowed]
             let networkFailure = (error as? URLError).map { offlineCodes.contains($0.code) } ?? false
+            // Left the home network in the middle: once more over the usual address.
+            if networkFailure, let homeAPI, api === homeAPI {
+                leaveHome()
+                skipHomeOnce = true
+                await refresh()
+                return
+            }
             if networkFailure || serverStatus == .homeServerDown {
                 isOffline = true
                 if !library.isEmpty || !offline.isEmpty || !playlists.isEmpty {
@@ -552,16 +639,23 @@ final class AppModel: ObservableObject {
         Task { await runAutoDownloads() }
     }
 
-    /// Start whatever the marked playlists and series still need. Does nothing
-    /// in Low Data Mode, and on mobile data unless the setting allows it.
+    /// Start whatever the marked playlists and series still need. In Low Data
+    /// Mode, without the server and on mobile data (unless the setting allows it)
+    /// they wait for Wi-Fi instead.
     func runAutoDownloads() async {
-        guard api != nil, !autoDownloads.isEmpty || !follows.isEmpty, !autoDownloadsRunning, network.online, !network.constrained else { return }
+        guard api != nil, !autoDownloads.isEmpty || !follows.isEmpty, !autoDownloadsRunning else { return }
         let wifiOnly = UserDefaults.standard.object(forKey: AutoDownloadSettings.wifiOnlyKey) as? Bool ?? true
-        if wifiOnly && network.expensive { return }
+        let wanted = (autoDownloads.wanted(playlists: playlists, seriesGroups: seriesGroups, library: mediaByID, watched: watchedIDs())
+            + newFromFollowed.filter { !autoDownloads.skipped.contains($0.id) })
+            .filter { localURL($0) == nil && !downloading.contains($0.id) }
+        // Not now (mobile data, Low Data Mode, no server): remembered, visible as
+        // waiting and started on Wi-Fi, instead of nothing happening at all.
+        if isOffline || !network.online || network.constrained || (wifiOnly && network.expensive) {
+            wanted.forEach(waitForWiFi)
+            return
+        }
         autoDownloadsRunning = true
         defer { autoDownloadsRunning = false }
-        let wanted = autoDownloads.wanted(playlists: playlists, seriesGroups: seriesGroups, library: mediaByID, watched: watchedIDs())
-            + newFromFollowed.filter { !autoDownloads.skipped.contains($0.id) }
         for media in wanted where localURL(media) == nil && !downloading.contains(media.id) {
             if let failure = await startDownload(media, allowsCellular: !wifiOnly) {
                 notice = String(localized: "Automatische Downloads angehalten: \(failure)")
@@ -648,7 +742,10 @@ final class AppModel: ObservableObject {
         var present = Set(offline.map(\.id)).union(downloading).union(waitingDownloads.map(\.id))
         var result: [Media] = []
         for id in removed {
-            guard let group = seriesGroups.first(where: { $0.seasons.contains { $0.episodes.contains { $0.id == id } } }) else { continue }
+            // Series loaded automatically keep the next episodes in `runAutoDownloads`;
+            // a replacement on top would load more than those.
+            guard let group = seriesGroups.first(where: { $0.seasons.contains { $0.episodes.contains { $0.id == id } } }),
+                  !autoDownloads.series.contains(group.id) else { continue }
             let all = group.seasons.flatMap(\.episodes)
             // After the last episode of this series still here (or the one just watched).
             guard let start = all.lastIndex(where: { present.contains($0.id) || $0.id == id }) else { continue }

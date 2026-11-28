@@ -316,6 +316,16 @@ sudo systemctl restart miniply
 
 Damit Finder-Uploads und App-Uploads sich gegenseitig ändern dürfen, in der Samba-Freigabe `[Medien]` `create mask = 0660` und `directory mask = 2770` setzen und `sudo systemctl restart smbd` ausführen. Zum Abschalten `MINIPLY_UPLOADS=0` setzen oder die Datei `uploads.conf` entfernen und den Dienst neu starten.
 
+## Abkürzung im Heimnetz (optional)
+
+Ohne sie geht auch zu Hause jede Anfrage den Umweg über den VPS und damit durch den Upload des Heimanschlusses. Mit `MINIPLY_HOME_BIND=0.0.0.0:8443` in `/etc/miniply/server.env` lauscht der Server zusätzlich im Heimnetz, verschlüsselt mit einem selbst erzeugten Zertifikat (`home-certificate.pem` neben der Datenbank). Die App fragt über die normale, vertrauenswürdige Verbindung `GET /v1/home` nach Adresse und Fingerabdruck und nutzt im selben WLAN dann den direkten Weg; über Mobilfunk, in fremden WLANs oder wenn der Pi dort nicht antwortet, bleibt sie bei der normalen Adresse.
+
+```bash
+sh scripts/heimnetz-einschalten.sh
+```
+
+Die Adresse im Heimnetz findet der Server selbst. Ist sie falsch (zum Beispiel weil der Pi mehrere Netze hat), die richtige mitgeben: `sh scripts/heimnetz-einschalten.sh 192.168.178.42`. Am besten bekommt der Pi im Router immer dieselbe Adresse. Port 8443 wird im Router **nicht** freigegeben; ohne Token antwortet der Server dort ohnehin nicht. Direkte Streams im Player laufen weiter über die normale Adresse, weil AVPlayer nur Zertifikate annimmt, denen das System vertraut.
+
 ## Adaptives Video mit HLS (optional)
 
 HLS-Kopien erlauben der App, die Videoqualität an die Leitung anzupassen. Sie liegen im versteckten Ordner `.miniply-hls` der SSD, die Originale bleiben unverändert. Ohne Kopie spielt die App die normale Datei.

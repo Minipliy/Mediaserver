@@ -86,7 +86,7 @@ if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ]; then playback_a
 xcrun --sdk iphonesimulator swiftc -D DEBUG -swift-version 5 \
     -target "$playback_arch-apple-ios17.0-simulator" \
     -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
-    ios/Miniply/Models.swift ios/Miniply/API.swift ios/Miniply/Personal.swift ios/Miniply/PlayerModel.swift ios/Miniply/StreamCache.swift \
+    ios/Miniply/Models.swift ios/Miniply/HomeTrust.swift ios/Miniply/API.swift ios/Miniply/Personal.swift ios/Miniply/PlayerModel.swift ios/Miniply/StreamCache.swift \
     ios/Tests/PlaybackRegression.swift -o "$playback_app/PlaybackTests"
 codesign --sign - "$playback_app"
 xcrun simctl install "$playback_simulator" "$playback_app"

@@ -891,6 +891,19 @@ async fn playlists_and_progress_survive_restart() {
 }
 
 #[tokio::test]
+async fn home_shortcut_is_off_unless_set_up() {
+    let f = Fixture::new().await;
+    assert_eq!(
+        f.call("GET", "/v1/home", true, None, &[]).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        f.call("GET", "/v1/home", false, None, &[]).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
 async fn unchanged_lists_answer_without_a_body() {
     let f = Fixture::new().await;
     for path in ["/v1/library?offset=0&limit=500", "/v1/playlists"] {
@@ -1266,6 +1279,52 @@ async fn adaptive_copies_are_served_only_with_a_valid_ticket() {
         f.call("GET", &foreign, false, None, &[]).await.0,
         StatusCode::UNAUTHORIZED
     );
+}
+
+#[tokio::test]
+async fn skipped_songs_are_shared_per_collection() {
+    let f = Fixture::new().await;
+    let a = "a".repeat(64);
+    let sync = |body: Value| async {
+        f.call("POST", "/v1/personal/sync", true, Some(body), &[])
+            .await
+    };
+    // Left out of one album, but not of a playlist with the same song.
+    let (status, _, _) = sync(json!({
+        "device": "phone",
+        "skipped": [
+            {"collection": "Musik/Künstler/Album", "id": a, "on": true, "at": 100.0},
+            {"collection": "playlist-1", "id": a, "on": true, "at": 100.0}
+        ]
+    }))
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, body) = sync(json!({
+        "device": "web",
+        "skipped": [{"collection": "playlist-1", "id": a, "on": false, "at": 200.0}]
+    }))
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let merged: Value = serde_json::from_slice(&body).unwrap();
+    let skipped = merged["skipped"].as_array().unwrap();
+    let on = |collection: &str| {
+        skipped
+            .iter()
+            .find(|f| f["collection"] == collection && f["id"] == a)
+            .unwrap()["on"]
+            .clone()
+    };
+    assert_eq!(on("Musik/Künstler/Album"), true);
+    assert_eq!(on("playlist-1"), false);
+    // Skip marks are not favourites or watched episodes.
+    assert!(merged["favorites"].as_array().unwrap().is_empty());
+    assert!(merged["watched"].as_array().unwrap().is_empty());
+    let (status, _, _) = sync(json!({
+        "device": "phone",
+        "skipped": [{"collection": "", "id": a, "on": true, "at": 1.0}]
+    }))
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]

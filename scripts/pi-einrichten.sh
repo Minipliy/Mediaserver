@@ -91,6 +91,8 @@ MINIPLY_ONLINE_METADATA=1
 MINIPLY_UPLOADS=1
 MINIPLY_DELETES=1
 MINIPLY_THUMBNAILS=1
+# Im selben WLAN sprechen die Apps den Pi direkt an (verschlüsselt). Leer = aus.
+MINIPLY_HOME_BIND=0.0.0.0:8443
 RUST_LOG=miniply_server=info
 CONF
     umask "$old_umask"

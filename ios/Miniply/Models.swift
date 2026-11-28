@@ -375,6 +375,13 @@ extension PlaybackProgress {
     }
 }
 
+/// Where the server can be reached directly in the home network, and the
+/// fingerprint of the certificate it uses there.
+struct HomeRoute: Codable, Equatable {
+    let address: URL
+    let fingerprint: String
+}
+
 struct FollowedArtist: Codable, Hashable, Identifiable {
     let name: String
     /// Unix seconds; what arrives after this counts as new.
@@ -561,6 +568,23 @@ struct PersonalFlag: Codable, Equatable {
     }
 }
 
+/// A song left out of an album, playlist or smart list when it plays on by
+/// itself (shuffle, next song). Tapped or queued, it still plays.
+struct PersonalSkipFlag: Codable, Equatable {
+    let collection: String
+    let id: String
+    var on: Bool
+    var at: Double
+
+    var key: String { PersonalSkipFlag.key(collection, id) }
+    static func key(_ collection: String, _ id: String) -> String { collection + "\u{1F}" + id }
+
+    func merged(with other: PersonalSkipFlag) -> PersonalSkipFlag {
+        if other.at != at { return other.at > at ? other : self }
+        return on ? self : other
+    }
+}
+
 struct PersonalPlayCount: Codable, Equatable {
     let id: String
     let count: Int
@@ -579,6 +603,7 @@ struct PersonalSyncRequest: Encodable {
     let watched: [PersonalFlag]
     let plays: [PersonalPlayCount]
     let lastPlayed: [PersonalLastPlayed]
+    var skipped: [PersonalSkipFlag] = []
 }
 
 struct PersonalSyncResponse: Decodable {
@@ -587,6 +612,8 @@ struct PersonalSyncResponse: Decodable {
     let watched: [PersonalFlag]
     let plays: [PersonalPlayCount]
     let lastPlayed: [PersonalLastPlayed]
+    /// Older servers do not keep them; they then stay on this device.
+    var skipped: [PersonalSkipFlag]? = nil
 }
 
 struct UploadStatus: Decodable {

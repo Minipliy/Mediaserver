@@ -6,7 +6,7 @@ api_work=$(mktemp -d "${TMPDIR:-/tmp}/miniply-api.XXXXXX")
 trap 'rm -rf "$api_work"' EXIT
 trap 'exit 1' HUP INT TERM
 xcrun swiftc -swift-version 5 -parse-as-library \
-    ios/Miniply/Models.swift ios/Miniply/API.swift ios/Tests/APIRegression.swift \
+    ios/Miniply/Models.swift ios/Miniply/HomeTrust.swift ios/Miniply/API.swift ios/Tests/APIRegression.swift \
     -o "$api_work/APIRegression"
 python3 - "$api_work/APIRegression" <<'PY'
 import subprocess

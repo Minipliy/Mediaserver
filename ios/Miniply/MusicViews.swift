@@ -126,7 +126,7 @@ struct TrackList: View {
             }
             .padding(.horizontal).padding(.bottom, 10)
             ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
-                MediaRow(media: track, queue: tracks, number: numbered ? (track.trackNumber ?? index + 1) : nil, showsArtwork: !numbered, onPlay: rowStarted, queueOnPlay: queueOnPlay)
+                MediaRow(media: track, queue: tracks, number: numbered ? (track.trackNumber ?? index + 1) : nil, showsArtwork: !numbered, collection: collection, onPlay: rowStarted, queueOnPlay: queueOnPlay)
                     .padding(.horizontal)
                 Divider().padding(.leading, numbered ? 56 : 72)
             }

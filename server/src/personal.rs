@@ -19,6 +19,16 @@ pub struct Flag {
     pub at: f64,
 }
 
+/// A song left out of an album, playlist or smart list when it plays on by
+/// itself (shuffle, next song); tapped or queued it still plays.
+#[derive(Serialize, Deserialize, Clone)]
+pub struct SkipFlag {
+    pub collection: String,
+    pub id: String,
+    pub on: bool,
+    pub at: f64,
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 pub struct PlayCount {
     pub id: String,
@@ -45,6 +55,8 @@ pub struct SyncRequest {
     plays: Vec<PlayCount>,
     #[serde(default)]
     last_played: Vec<LastPlayed>,
+    #[serde(default)]
+    skipped: Vec<SkipFlag>,
 }
 
 #[derive(Serialize, Default)]
@@ -57,7 +69,15 @@ pub struct SyncResponse {
     /// Sum over all devices, including this one.
     plays: Vec<PlayCount>,
     last_played: Vec<LastPlayed>,
+    skipped: Vec<SkipFlag>,
 }
+
+/// Albums, playlists and smart lists are named by the apps; only kept sane here.
+fn valid_collection(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 512 && !value.chars().any(char::is_control)
+}
+
+const SKIP_KIND: &str = "skip:";
 
 fn valid_device(value: &str) -> bool {
     !value.is_empty()
@@ -93,7 +113,11 @@ pub async fn sync(
         .chain(&request.watched)
         .all(|f| valid_media(&f.id))
         && request.plays.iter().all(|p| valid_media(&p.id))
-        && request.last_played.iter().all(|p| valid_media(&p.id));
+        && request.last_played.iter().all(|p| valid_media(&p.id))
+        && request
+            .skipped
+            .iter()
+            .all(|f| valid_media(&f.id) && valid_collection(&f.collection));
     if !ids_valid {
         return Err(ApiError(StatusCode::BAD_REQUEST, "invalid media ID"));
     }
@@ -129,6 +153,13 @@ pub async fn sync(
                         };
                         flag.execute(params![kind, item.id, item.on, at, revision])?;
                     }
+                }
+                for item in &request.skipped {
+                    let Some(at) = valid_time(item.at, latest) else {
+                        continue;
+                    };
+                    let kind = format!("{SKIP_KIND}{}", item.collection);
+                    flag.execute(params![kind, item.id, item.on, at, revision])?;
                 }
                 let mut plays = transaction.prepare(
                     "INSERT INTO personal_plays (device, media_id, count, revision) VALUES (?1, ?2, ?3, ?4)
@@ -192,6 +223,28 @@ pub async fn sync(
                             at: row.get(1)?,
                         })
                     })?
+                    .collect::<rusqlite::Result<_>>()?,
+                skipped: db
+                    .prepare(
+                        "SELECT substr(kind, ?1), media_id, enabled, changed_at FROM personal_flags
+                         WHERE substr(kind, 1, ?2) = ?3 AND revision > ?4",
+                    )?
+                    .query_map(
+                        params![
+                            SKIP_KIND.len() as i64 + 1,
+                            SKIP_KIND.len() as i64,
+                            SKIP_KIND,
+                            since
+                        ],
+                        |row| {
+                            Ok(SkipFlag {
+                                collection: row.get(0)?,
+                                id: row.get(1)?,
+                                on: row.get(2)?,
+                                at: row.get(3)?,
+                            })
+                        },
+                    )?
                     .collect::<rusqlite::Result<_>>()?,
             })
         })

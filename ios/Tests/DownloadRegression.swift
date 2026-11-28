@@ -147,7 +147,7 @@ private enum DownloadRegression {
         manager.urlSession(session, downloadTask: second, didWriteData: 140, totalBytesWritten: 150, totalBytesExpectedToWrite: 100)
         await flushDelegateEvents()
         try require(manager.active[job.key]?.fraction == 1, "Displayed progress exceeded 100 percent")
-        manager.urlSession(session, task: second, didCompleteWithError: URLError(.timedOut))
+        manager.urlSession(session, task: second, didCompleteWithError: URLError(.resourceUnavailable))
         await flushDelegateEvents()
         try require(manager.active.isEmpty && manager.takeFailure(scope: job.scope) != nil, "Transfer failure was not reported")
         print("PASS: task restoration, cancellation, late callbacks, progress bounds and failure reporting")
