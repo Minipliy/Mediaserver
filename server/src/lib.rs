@@ -6,6 +6,7 @@ pub mod follows;
 mod formats;
 mod genius;
 mod hls;
+pub mod home;
 pub mod metadata;
 pub mod music;
 pub mod music_catalog;
@@ -303,6 +304,7 @@ pub fn router(state: AppState) -> Router {
             "/v1/music/follows",
             get(follows::list).post(follows::change),
         )
+        .route("/v1/home", get(home::route))
         .route(
             "/v1/music/jobs/{id}",
             axum::routing::delete(music::delete_job),

@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		49205089B935A94C67680B4B /* PlayerModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7B5D35A187618783FF6E9EC /* PlayerModel.swift */; };
 		675BC4D1FD9424DACF905C8A /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D8CFA98D8D3943FEE0BEE98 /* API.swift */; };
+		57F439DAE3595D91178404A1 /* HomeTrust.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84C23E105C1B25E50AB09FD9 /* HomeTrust.swift */; };
 		6978E24C2F6F9F6F17D9E812 /* MediaserverApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9875D2D53AAF447D6E0D16DC /* MediaserverApp.swift */; };
 		872247D6705554E6DFD1E56D /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D22B132149A025610642FD1F /* AppModel.swift */; };
 		A10000000000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* Assets.xcassets */; };
@@ -40,6 +41,7 @@
 		1CC326AC7BD7880DDEECA3A9 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		6D11D28FDE7FF7F5C882678E /* DownloadManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadManager.swift; sourceTree = "<group>"; };
 		7D8CFA98D8D3943FEE0BEE98 /* API.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = API.swift; sourceTree = "<group>"; };
+		84C23E105C1B25E50AB09FD9 /* HomeTrust.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeTrust.swift; sourceTree = "<group>"; };
 		9875D2D53AAF447D6E0D16DC /* MediaserverApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MediaserverApp.swift; path = MiniplyApp.swift; sourceTree = "<group>"; };
 		A10000000000000000000002 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A10000000000000000000004 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -97,6 +99,7 @@
 			isa = PBXGroup;
 			children = (
 				7D8CFA98D8D3943FEE0BEE98 /* API.swift */,
+				84C23E105C1B25E50AB09FD9 /* HomeTrust.swift */,
 				D22B132149A025610642FD1F /* AppModel.swift */,
 				6D11D28FDE7FF7F5C882678E /* DownloadManager.swift */,
 				CEAF25F034CCFD89F36E853B /* Keychain.swift */,
@@ -196,6 +199,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				675BC4D1FD9424DACF905C8A /* API.swift in Sources */,
+				57F439DAE3595D91178404A1 /* HomeTrust.swift in Sources */,
 				872247D6705554E6DFD1E56D /* AppModel.swift in Sources */,
 				FE8769CF57A7F6DF83B83250 /* DownloadManager.swift in Sources */,
 				FF178DD13F0F1A1DE71B8567 /* Keychain.swift in Sources */,
@@ -319,7 +323,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
@@ -327,7 +331,7 @@
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
 				CODE_SIGN_ENTITLEMENTS = Miniply/Mediaserver.entitlements;
 				INFOPLIST_FILE = Miniply/Info.plist;
-				MARKETING_VERSION = 1.9;
+				MARKETING_VERSION = 1.10;
 				PRODUCT_BUNDLE_IDENTIFIER = net.miniply.ios;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -346,7 +350,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
@@ -354,7 +358,7 @@
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
 				CODE_SIGN_ENTITLEMENTS = Miniply/Mediaserver.entitlements;
 				INFOPLIST_FILE = Miniply/Info.plist;
-				MARKETING_VERSION = 1.9;
+				MARKETING_VERSION = 1.10;
 				PRODUCT_BUNDLE_IDENTIFIER = net.miniply.ios;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;

@@ -64,7 +64,7 @@ PY
 xcrun --sdk iphonesimulator swiftc -swift-version 5 -parse-as-library \
     -sdk "$sdk_path" -target "$architecture-apple-ios17.0-simulator" \
     -module-name DownloadRegression -framework Foundation -framework UIKit \
-    ios/Miniply/Models.swift ios/Miniply/DownloadManager.swift ios/Tests/DownloadRegression.swift \
+    ios/Miniply/Models.swift ios/Miniply/HomeTrust.swift ios/Miniply/DownloadManager.swift ios/Tests/DownloadRegression.swift \
     -o "$app_dir/DownloadRegression"
 codesign --force --sign - "$app_dir" >/dev/null 2>&1
 

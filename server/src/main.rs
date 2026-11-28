@@ -20,6 +20,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|_| "60".into())
         .parse::<u64>()?
         .clamp(15, 86_400);
+    let database_directory = database
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map_or_else(|| PathBuf::from("."), PathBuf::from);
     let state = AppState::new(root, &token, database).await?;
     miniply_server::metadata::spawn(state.clone());
     miniply_server::extras::spawn_lyrics(state.clone());
@@ -38,6 +42,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
+    // The shortcut at home, next to the database like the other state of the server.
+    // Optional: when it cannot start, the usual address still works.
+    match miniply_server::home::listen(&database_directory).await {
+        Ok(Some(home)) => {
+            let app = router(state.clone());
+            tokio::spawn(async move {
+                if let Err(error) = axum::serve(home, app).await {
+                    tracing::error!("home network listener stopped: {error}");
+                }
+            });
+        }
+        Ok(None) => {}
+        Err(error) => tracing::error!("home network shortcut not started: {error}"),
+    }
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     tracing::info!(address = %bind, "Miniply ready (no request URLs or credentials are logged)");
     axum::serve(listener, router(state))

@@ -127,6 +127,9 @@ h3, .section-title { font-size: 1.35rem; font-weight: 700; margin: 26px 0 10px; 
 .track strong { display: block; font-weight: 400; font-size: 1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .track span { color: var(--secondary); font-size: .82rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
 .track .time { font-variant-numeric: tabular-nums; }
+/* Bleibt in der Liste, spielt aber nicht von selbst. */
+.track.skipped strong, .track.skipped .num { color: var(--secondary); }
+.track.skipped strong::after { content: " ⏭"; font-size: .8em; }
 .track.playing strong, .track.playing .num { color: var(--tint); }
 
 .season-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 4px 0 4px; }

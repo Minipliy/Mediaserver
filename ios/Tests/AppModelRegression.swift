@@ -26,6 +26,11 @@ enum Keychain {
 }
 
 @MainActor
+enum HomeTrust {
+    nonisolated(unsafe) static var pinned: [String: String] = [:]
+    static func pin(_ url: URL, fingerprint: String) { pinned[url.absoluteString] = fingerprint }
+}
+
 final class API {
     static var handler: (String, String) async throws -> Data = { _, _ in throw URLError(.notConnectedToInternet) }
     let connection: Connection
@@ -33,6 +38,10 @@ final class API {
     static func validate(address: String, token: String) throws -> Connection {
         guard let url = URL(string: address) else { throw URLError(.badURL) }
         return Connection(baseURL: url, token: token)
+    }
+    /// Asked as "/healthz@host", so a test can tell the home address from the usual one.
+    func reachable(within seconds: Double = 2) async -> Bool {
+        (try? await Self.handler("/healthz@" + (connection.baseURL.host ?? ""), "GET")) != nil
     }
     func get<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> T {
         let data = try await Self.handler(path, "GET")
@@ -522,6 +531,49 @@ struct AppModelRegression {
                "Episodes already watched elsewhere are not loaded")
         seriesModel.downloading = []
         expect(seriesModel.nextEpisodes(after: [f23.id], watched: [f23.id]).isEmpty, "After the last episode nothing follows")
+        // Watched up to 20 in the browser while the iPhone is on mobile data: 21 to 23 wait for Wi-Fi.
+        seriesModel.watchedIDs = { [f19.id, f20.id] }
+        var onMobile = NetworkState(); onMobile.expensive = true
+        seriesModel.networkChanged(onMobile)
+        let startedBeforeSeries = DownloadManager.shared.started
+        seriesModel.setAutoDownload(series: seriesModel.seriesGroups[0], true)
+        for _ in 0..<1000 where seriesModel.waitingDownloads.count < 3 { await Task.yield() }
+        expect(Set(seriesModel.waitingDownloads.map(\.id)) == [f21.id, f22.id, f23.id] && DownloadManager.shared.started == startedBeforeSeries,
+               "On mobile data the next episodes are remembered for Wi-Fi instead of nothing happening")
+        expect(seriesModel.nextEpisodes(after: [f20.id], watched: [f19.id, f20.id]).isEmpty,
+               "A series loaded automatically gets no extra replacement on top of its next episodes")
+        seriesModel.networkChanged(NetworkState())
+        for _ in 0..<1000 where DownloadManager.shared.started < startedBeforeSeries + 3 { await Task.yield() }
+        // (The fake download manager reports nothing as running, so a second pass may start them again.)
+        expect(DownloadManager.shared.started >= startedBeforeSeries + 3 && seriesModel.waitingDownloads.isEmpty,
+               "Back on Wi-Fi the remembered episodes load")
+
+        // At home on Wi-Fi the app talks to the server directly, elsewhere over its usual address.
+        let (homeModel, _, _) = makeModel()
+        let fingerprint = String(repeating: "ab", count: 32)
+        var homeReachable = true
+        API.handler = { path, _ in
+            if path == "/v1/library" { return try JSONEncoder().encode(TestLibrary(items: [])) }
+            if path == "/v1/playlists" { return Data("[]".utf8) }
+            if path == "/v1/storage" { return Data(#"{"total_bytes":1,"available_bytes":1,"indexed_bytes":1,"file_count":0,"scan_errors":0}"#.utf8) }
+            if path == "/v1/home" { return Data(#"{"address":"https://192.168.178.42:8443","fingerprint":"\#(fingerprint)"}"#.utf8) }
+            if path == "/healthz@192.168.178.42" { if homeReachable { return Data("{}".utf8) } else { throw URLError(.timedOut) } }
+            throw URLError(.fileDoesNotExist)
+        }
+        var wifi = NetworkState(); wifi.interface = "wifi"
+        homeModel.networkChanged(wifi)
+        await homeModel.refresh()
+        expect(homeModel.atHome && homeModel.api?.connection.baseURL.host == "192.168.178.42",
+               "On the home Wi-Fi the server is used directly")
+        expect(homeModel.serverAPI?.connection.baseURL.host != "192.168.178.42", "The usual address stays known for syncing")
+        expect(HomeTrust.pinned["https://192.168.178.42:8443"] == fingerprint, "The home certificate is trusted by the fingerprint the server named")
+        var cellular = NetworkState(); cellular.interface = "cellular"; cellular.expensive = true
+        homeModel.networkChanged(cellular)
+        expect(!homeModel.atHome && homeModel.api?.connection.baseURL.host != "192.168.178.42", "On mobile data the usual address is used")
+        homeReachable = false
+        homeModel.networkChanged(wifi)
+        await homeModel.checkHome()
+        expect(!homeModel.atHome, "Another Wi-Fi without the server keeps the usual address")
 
         // The newest position wins, wherever it was saved.
         let iPad = PlaybackProgress(seconds: 1200, updatedAt: 2_000)
