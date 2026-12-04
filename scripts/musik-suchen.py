@@ -58,6 +58,11 @@ LARGE_AAC = 200_000
 MP4 = ["-f", "mp4", "-movflags", "+faststart"]
 # Steht im Kommentar-Tag, wenn es keine unzensierte Fassung gab; der Server zeigt es in der App an.
 CENSORED_MARK = "Mediaserver: zensierte Fassung"
+# Podcastfolgen kommen als die Datei, die der Podcast selbst veröffentlicht (laut iTunes-Katalog).
+PODCAST_FOLDER = "Podcasts"
+EPISODE_MAX_BYTES = 3 * 1024 * 1024 * 1024
+EPISODE_SECONDS = 3 * 3600
+EPISODE_TYPES = {"mp3", "m4a", "aac", "mp4", "m4v", "mov", "ogg", "opus", "wav", "flac"}
 OTHER_VERSION = ("live", "cover", "karaoke", "reaction", "instrumental", "slowed", "sped up",
                  "nightcore", "remix", "8d", "acapella", "tutorial", "bass boosted", "1 hour")
 
@@ -576,6 +581,115 @@ def update_tools(jobs, cancel_path):
     return tools_stamp() != before
 
 
+def podcast_episode(podcast_id, episode_id):
+    """Podcast und Folge aus dem Katalog: der Auftrag nennt nur Nummern, nie eine Adresse."""
+    query = urllib.parse.urlencode({"id": int(podcast_id), "entity": "podcastEpisode", "limit": 200, "country": "DE"})
+    results = get_json("https://itunes.apple.com/lookup?" + query).get("results", [])
+    podcast = next((r for r in results if r.get("kind") == "podcast"), None)
+    episode = next((r for r in results if r.get("wrapperType") == "podcastEpisode"
+                    and r.get("trackId") == int(episode_id)), None)
+    return podcast, episode
+
+
+def episode_file_name(podcast, episode):
+    """"2026-11-28 Titel.mp3": nach Datum sortiert, die Endung so, wie der Podcast sie liefert."""
+    url = episode.get("episodeUrl") or ""
+    extension = (episode.get("episodeFileExtension")
+                 or os.path.splitext(urllib.parse.urlparse(url).path)[1].lstrip(".")).lower()
+    if extension not in EPISODE_TYPES:
+        extension = "mp3"
+    day = (episode.get("releaseDate") or "")[:10]
+    return safe_name(f"{day} {episode.get('trackName') or 'Folge'}")[:180] + "." + extension
+
+
+def download_file(url, path, cancel_path):
+    """Lädt eine Datei mit curl, nur über http(s), mit Größen- und Zeitgrenze; bricht auf Wunsch ab."""
+    if urllib.parse.urlparse(url).scheme not in ("http", "https"):
+        raise OSError("Keine Web-Adresse")
+    config = f'user-agent = "{USER_AGENT}"\n'
+    process = subprocess.Popen(
+        ["curl", "-sSfL", "--proto", "=http,https", "--proto-redir", "=http,https", "--max-time", str(EPISODE_SECONDS),
+         "--max-filesize", str(EPISODE_MAX_BYTES), "-K", "-", "-o", path, url],
+        stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    process.stdin.write(config.encode())
+    process.stdin.close()
+    while process.poll() is None:
+        if os.path.exists(cancel_path):
+            process.kill()
+            process.wait()
+            raise Cancelled
+        time.sleep(1)
+    if process.returncode != 0:
+        raise OSError(process.stderr.read().decode(errors="replace").strip() or f"curl {process.returncode}")
+
+
+def tag_episode(raw, path, podcast, episode):
+    """Tags für die Bibliothek: Folge als Titel, Podcast als Album. Der Ton bleibt unverändert."""
+    extension = path.rsplit(".", 1)[-1]
+    container = MP4 if extension in ("m4a", "mp4", "m4v", "mov") else []
+    tags = {"title": episode.get("trackName") or "Folge", "album": podcast.get("collectionName") or "Podcast",
+            "artist": podcast.get("artistName") or podcast.get("collectionName") or "Podcast",
+            "album_artist": podcast.get("artistName") or podcast.get("collectionName") or "Podcast",
+            "date": (episode.get("releaseDate") or "")[:10], "genre": "Podcast"}
+    arguments = [part for name, value in tags.items() if value for part in ("-metadata", f"{name}={value}")]
+    result = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", raw, "-map", "0", "-map", "-0:d?",
+                             "-c", "copy", *arguments, *container, path], capture_output=True, check=False)
+    if result.returncode != 0:
+        # Lieber ohne neue Tags als gar nicht.
+        if os.path.exists(path):
+            os.remove(path)
+        shutil.move(raw, path)
+
+
+def run_episode(job, jobs, target, report, cancel_path):
+    """Eine Podcastfolge nach `target`/Podcasts/<Podcast>/."""
+    podcast, episode = podcast_episode(job["podcast_id"], job["item_id"])
+    if not podcast or not episode or not episode.get("episodeUrl"):
+        report(state="failed", message="Die Folge steht nicht mehr im Katalog.", finished_at=int(time.time()))
+        return
+    show = safe_name(podcast.get("collectionName") or "Podcast")
+    folder_name = os.path.join(PODCAST_FOLDER, show)
+    final = os.path.join(target, folder_name)
+    name = episode_file_name(podcast, episode)
+    report(total=1, artist=podcast.get("artistName"), album=podcast.get("collectionName"), source="podcast",
+           folder=folder_name, current=episode.get("trackName"))
+    if os.path.exists(os.path.join(final, name)):
+        report(state="done", done=1, current=None, finished_at=int(time.time()))
+        return
+    if shutil.disk_usage(target).free < MIN_FREE_BYTES:
+        report(state="failed", message="Auf der SSD ist zu wenig Platz.", finished_at=int(time.time()))
+        return
+    base = tempfile.mkdtemp(dir=target, prefix=".miniply-lade-")
+    try:
+        folder = os.path.join(base, folder_name)
+        os.makedirs(folder)
+        raw = os.path.join(base, "folge.download")
+        try:
+            download_file(episode["episodeUrl"], raw, cancel_path)
+        except OSError as error:
+            report(state="failed", current=None, finished_at=int(time.time()),
+                   message=f"Die Folge ließ sich nicht laden: {str(error)[:200]}")
+            return
+        if not probe(raw, "stream=codec_name"):
+            report(state="failed", current=None, finished_at=int(time.time()),
+                   message="Die geladene Datei enthält keinen Ton.")
+            return
+        tag_episode(raw, os.path.join(folder, name), podcast, episode)
+        if not os.path.exists(os.path.join(final, "cover.jpg")):
+            save_cover(podcast.get("artworkUrl600") or podcast.get("artworkUrl100"), folder)
+        subprocess.run(["chmod", "-R", "ug=rwX,o=rX", base], check=True)
+        subprocess.run(["rsync", "-rt", os.path.join(base, PODCAST_FOLDER), target], check=True)
+        with open(os.path.join(jobs, "rescan"), "w", encoding="utf-8"):
+            pass
+        report(state="done", done=1, current=None, finished_at=int(time.time()))
+    except Cancelled:
+        report(state="cancelled", current=None, finished_at=int(time.time()))
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+        if os.path.exists(cancel_path):
+            os.remove(cancel_path)
+
+
 def run_job(job, jobs, target, retried=False):
     """Ein Auftrag der App: Fortschritt in <id>.state.json, Songs nach `target`.
     Lädt kein einziger Song, kommt zuerst ein Update und dann ein zweiter Versuch."""
@@ -589,6 +703,9 @@ def run_job(job, jobs, target, retried=False):
         write_json(state_path, state)
 
     report()
+    if job.get("kind") == "episode":
+        run_episode(job, jobs, target, report, cancel_path)
+        return
     item = lookup(job["item_id"])
     if not item:
         report(state="failed", message="Nicht mehr im Katalog gefunden.", finished_at=int(time.time()))
