@@ -1,6 +1,6 @@
 # Hardware und Einrichtung
 
-> **Für Fortgeschrittene.** Dieses Dokument beschreibt den Aufbau, mit dem das Projekt entstanden ist: Raspberry Pi zu Hause, eigener VPS mit eigener Domain, WireGuard-Tunnel, Caddy und Samba. Teile davon (Hyse, `minipliy.net`) gehören zur Umgebung des ursprünglichen Autors und sind nur als Beispiel stehen geblieben. Wer neu anfängt, nimmt die [einfache Anleitung](ANLEITUNG.md).
+> **Für Fortgeschrittene.** Dieses Dokument beschreibt den Aufbau, mit dem das Projekt entstanden ist: Raspberry Pi zu Hause, eigener VPS mit eigener Domain, WireGuard-Tunnel, Caddy und Samba. Domain, VPS-Adresse und bereits laufende Dienste sind als Platzhalter (`DEINE-DOMAIN.de`, `DEINE-VPS-IP`) angegeben und durch die eigenen Werte zu ersetzen. Wer neu anfängt, nimmt die [einfache Anleitung](ANLEITUNG.md).
 
 Diese Anleitung ist für den späteren Aufbau vorbereitet. Befehle gehören jeweils auf den ausdrücklich genannten Rechner. Die SSD enthält bereits Daten: **keine Formatierung, kein `mkfs`, kein Schreiben eines OS-Abbilds auf die SSD**. Raspberry Pi OS wird auf einer separaten microSD eingerichtet.
 
@@ -19,16 +19,16 @@ Budgetziele, keine aktuellen Händlerangebote:
 
 Unter 100 € hängt besonders davon ab, was beim gebrauchten Pi enthalten ist. Der Adapter muss **NVMe/PCIe** unterstützen und zur Baugröße der SSD passen; ein reines M.2-SATA-Gehäuse ist ungeeignet. Das Pi-4-Netzteil soll eine stabile 5-V/3-A-Versorgung bieten. Bei stromhungriger NVMe und USB-Aussetzern kommt ein aktiv versorgter USB-Hub infrage; das muss in das Gesamtbudget passen. Siehe [Pi-4-Spezifikation](https://www.raspberrypi.com/products/raspberry-pi-4-model-b/) und [Herstellerdokumentation zur Stromversorgung](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#power-supply).
 
-## 1. Bestehenden VPS und Hyse schützen
+## 1. Bestehenden VPS und laufende Dienste schützen
 
-Am 27.10.2026 per SSH geprüft:
+Vor dem ersten Eingriff per SSH den Ist-Zustand des VPS festhalten:
 
-- VPS: `DEINE-VPS-IP`, Benutzer `root`, Ubuntu 22.04 LTS, x86_64.
-- Caddy 2.10.2 ist aktiv. Vorhandene Sites: `minipliy.net, www.minipliy.net` und `hyse.minipliy.net`.
-- `https://minipliy.net` antwortet 301 auf `https://hyse.minipliy.net/`; Hyse antwortet ohne Anmeldung zunächst 302 und nach Weiterleitung 200.
-- UFW war inaktiv, WireGuard war noch nicht installiert. Keine Firewall oder Netzwerkkonfiguration wurde verändert.
+- Adresse (`DEINE-VPS-IP`), Benutzer, Betriebssystem und Architektur (`lsb_release -a`, `uname -m`).
+- Ob Caddy bereits läuft, welche Version (`caddy version`) und welche Sites im Caddyfile stehen, zum Beispiel `DEINE-DOMAIN.de, www.DEINE-DOMAIN.de` oder eine bestehende Anwendung unter `app.DEINE-DOMAIN.de`.
+- Wie diese Sites antworten (`curl -I https://DEINE-DOMAIN.de`), inklusive Weiterleitungen, damit du sie nach jeder Änderung vergleichen kannst.
+- Zustand von Firewall (`sudo ufw status`, Firewall des Hosters) und ob WireGuard schon installiert ist.
 
-Miniply läuft auf dem **Pi**, nicht im Hyse-Projekt und nicht auf dessen Anwendungsport. Für den neuen Zugang wird später ein zusätzlicher Caddy-Siteblock für `media.minipliy.net` eingebunden. Bestehende Siteblöcke, Hyse-Code, Hyse-Datenbank und Hyse-Umgebungsdateien bleiben erhalten.
+Miniply läuft auf dem **Pi**, nicht in einer bestehenden Anwendung auf dem VPS und nicht auf deren Port. Für den neuen Zugang wird später ein zusätzlicher Caddy-Siteblock für `media.DEINE-DOMAIN.de` eingebunden. Bestehende Siteblöcke sowie Code, Datenbanken und Umgebungsdateien vorhandener Anwendungen bleiben erhalten.
 
 Unmittelbar vor einer tatsächlichen Änderung auf dem VPS Bestand erneut prüfen. Das Backup erhält vertrauliche Konfiguration und bleibt nur auf dem Server:
 
@@ -39,7 +39,7 @@ sudo cp -p /etc/caddy/Caddyfile "/root/miniply-backups/Caddyfile.$(date +%Y%m%d-
 sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 ```
 
-Kein Caddy-Neuinstallieren, kein blindes Paket-Upgrade, kein Ersetzen der gesamten Caddy-Konfiguration und kein Firewall-Reset. Später nur den zusätzlichen Siteblock einfügen, mit dem **installierten** Caddy validieren und `systemctl reload caddy` verwenden. Hyse vor und nach dem Reload mit derselben URL prüfen. Falls sich Verhalten oder Weiterleitung ändern, die konkrete Sicherung zurückspielen, erneut validieren und reloaden. Einen fehlerhaften Entwurf nicht laden.
+Kein Caddy-Neuinstallieren, kein blindes Paket-Upgrade, kein Ersetzen der gesamten Caddy-Konfiguration und kein Firewall-Reset. Später nur den zusätzlichen Siteblock einfügen, mit dem **installierten** Caddy validieren und `systemctl reload caddy` verwenden. Bestehende Sites vor und nach dem Reload mit derselben URL prüfen. Falls sich Verhalten oder Weiterleitung ändern, die konkrete Sicherung zurückspielen, erneut validieren und reloaden. Einen fehlerhaften Entwurf nicht laden.
 
 ## 2. Pi vorbereiten
 
@@ -145,7 +145,7 @@ Nur die **öffentlichen** Schlüssel zwischen den Geräten austauschen. Die priv
 - VPS-Vorlage: `deploy/wireguard/vps-wg0.conf.example` → `/etc/wireguard/wg0.conf`.
 - Pi-Vorlage: `deploy/wireguard/pi-wg0.conf.example` → `/etc/wireguard/wg0.conf`.
 
-Beide Dateien root und Modus 0600. Auf dem VPS beziehungsweise in der STRATO-Netzwerkfirewall eingehend **UDP 51820** zulassen. Die bestehende Firewall nur um diese konkrete Regel ergänzen; nicht pauschal UFW aktivieren oder SSH-/Hyse-Regeln ersetzen. Am Heimrouter ist keine Portfreigabe nötig: der Pi initiiert die Verbindung. `PersistentKeepalive = 25` erhält die NAT-Zuordnung, wie im [WireGuard-Quickstart](https://www.wireguard.com/quickstart/) beschrieben.
+Beide Dateien root und Modus 0600. Auf dem VPS beziehungsweise in der Netzwerkfirewall des Hosters eingehend **UDP 51820** zulassen. Die bestehende Firewall nur um diese konkrete Regel ergänzen; nicht pauschal UFW aktivieren oder bestehende SSH- und Anwendungsregeln ersetzen. Am Heimrouter ist keine Portfreigabe nötig: der Pi initiiert die Verbindung. `PersistentKeepalive = 25` erhält die NAT-Zuordnung, wie im [WireGuard-Quickstart](https://www.wireguard.com/quickstart/) beschrieben.
 
 Auf beiden Geräten:
 
@@ -233,7 +233,7 @@ sudo systemctl status miniply smbd --no-pager
 
 ## 6. DNS und HTTPS ergänzen
 
-In der DNS-Verwaltung einen **A-Eintrag** `media.minipliy.net → DEINE-VPS-IP` ergänzen. Die bestehende Domain und `hyse.minipliy.net` beibehalten. Keinen AAAA-Eintrag setzen, solange IPv6 für diesen Dienst nicht eingerichtet ist.
+In der DNS-Verwaltung einen **A-Eintrag** `media.DEINE-DOMAIN.de → DEINE-VPS-IP` ergänzen. Bestehende Einträge der Domain beibehalten. Keinen AAAA-Eintrag setzen, solange IPv6 für diesen Dienst nicht eingerichtet ist.
 
 Erst wenn der Pi vom VPS erreichbar ist und das DNS stimmt, den Siteblock aus `deploy/Caddyfile.example` zusätzlich in das gesicherte bestehende Caddyfile übernehmen. Keine `encode`-Kompression für Mediendateien ergänzen. Die Caddy-Dokumentation beschreibt die [automatische HTTPS-Einrichtung für Domain-Proxys](https://caddyserver.com/docs/quick-starts/reverse-proxy).
 
@@ -242,12 +242,11 @@ Auf dem VPS:
 ```sh
 sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 sudo systemctl reload caddy
-curl -I https://media.minipliy.net/healthz
-curl -I https://hyse.minipliy.net
-curl -I https://minipliy.net
+curl -I https://media.DEINE-DOMAIN.de/healthz
+curl -I https://DEINE-DOMAIN.de
 ```
 
-Zusätzlich die Hyse-Weiterleitung verfolgen und die eigentlichen Hyse-Funktionen mit dem bestehenden Account testen. Erfolg heißt: Miniply-Health 200, API ohne Token 401 und Hyse wie vor dem Reload erreichbar. Caddys normale Access-Logs für die Medien-Subdomain sind mit `log_skip` deaktiviert, weil Streaming-URLs begrenzte Zugangsgeheimnisse enthalten. Bei weiteren vorgeschalteten Proxys die Query-Strings ebenfalls nicht loggen.
+Zusätzlich die übrigen bestehenden Sites samt Weiterleitungen prüfen und deren Funktionen kurz testen. Erfolg heißt: Miniply-Health 200, API ohne Token 401 und alle bisherigen Sites wie vor dem Reload erreichbar. Caddys normale Access-Logs für die Medien-Subdomain sind mit `log_skip` deaktiviert, weil Streaming-URLs begrenzte Zugangsgeheimnisse enthalten. Bei weiteren vorgeschalteten Proxys die Query-Strings ebenfalls nicht loggen.
 
 ## 7. Vom Mac außerhalb des Heimnetzes hochladen
 
@@ -281,7 +280,7 @@ Große Dateien zunächst in einen versteckten Ordner auf der Freigabe kopieren, 
 5. Musik, Film und Serienfolge laden; im Download-Tab Vollständigkeit prüfen.
 6. Flugmodus einschalten, App neu öffnen und alle drei lokalen Dateien abspielen; im Video spulen.
 7. Pi neu starten: SSD-Mount, WireGuard, Samba und API prüfen.
-8. Hyse nach jedem VPS-Konfigurationsschritt mit seinen bisherigen Funktionen prüfen.
+8. Bestehende Sites auf dem VPS nach jedem Konfigurationsschritt mit ihren bisherigen Funktionen prüfen.
 
 Die SSD ist kein Backup. Wichtige Originale auf ein unabhängiges Medium sichern. Für Playlists und Positionen eine konsistente SQLite-Sicherung verwenden, etwa nach Installation von `sqlite3` auf dem Pi:
 
