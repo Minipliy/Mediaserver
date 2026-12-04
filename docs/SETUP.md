@@ -315,6 +315,20 @@ sudo systemctl restart miniply
 
 Damit Finder-Uploads und App-Uploads sich gegenseitig ändern dürfen, in der Samba-Freigabe `[Medien]` `create mask = 0660` und `directory mask = 2770` setzen und `sudo systemctl restart smbd` ausführen. Zum Abschalten `MINIPLY_UPLOADS=0` setzen oder die Datei `uploads.conf` entfernen und den Dienst neu starten.
 
+## Songtexte als Dateien für andere Player (optional)
+
+Songtexte, die der Server online findet, liegen sonst nur in seiner Datenbank. Mit `MINIPLY_LYRICS_FILES=1` legt er sie zusätzlich neben den Song: `Titel.lrc` mit Zeitmarken, sonst `Titel.txt`. So finden auch andere Player sie, zum Beispiel Jellyfin mit Finamp (ab Jellyfin 10.9, nach dem nächsten Bibliotheks-Scan). Vorhandene `.lrc`- oder `.txt`-Dateien werden nie überschrieben; vom Server geschriebene `.lrc` beginnen mit `[re:Mediaserver]`. Schon früher gefundene Texte schreibt er nach dem Einschalten nach und nach ebenfalls.
+
+Dafür braucht der Dienst dieselben Schreibrechte wie beim Hochladen (siehe oben, `uploads.conf`), `MINIPLY_UPLOADS` selbst muss nicht an sein:
+
+```sh
+sudo install -d /etc/systemd/system/miniply.service.d
+sudo install -m 0644 deploy/miniply-uploads.conf /etc/systemd/system/miniply.service.d/uploads.conf
+echo 'MINIPLY_LYRICS_FILES=1' | sudo tee -a /etc/miniply/server.env
+sudo systemctl daemon-reload
+sudo systemctl restart miniply
+```
+
 ## Abkürzung im Heimnetz (optional)
 
 Ohne sie geht auch zu Hause jede Anfrage den Umweg über den VPS und damit durch den Upload des Heimanschlusses. Mit `MINIPLY_HOME_BIND=0.0.0.0:8443` in `/etc/miniply/server.env` lauscht der Server zusätzlich im Heimnetz, verschlüsselt mit einem selbst erzeugten Zertifikat (`home-certificate.pem` neben der Datenbank). Die App fragt über die normale, vertrauenswürdige Verbindung `GET /v1/home` nach Adresse und Fingerabdruck und nutzt im selben WLAN dann den direkten Weg; über Mobilfunk, in fremden WLANs oder wenn der Pi dort nicht antwortet, bleibt sie bei der normalen Adresse.

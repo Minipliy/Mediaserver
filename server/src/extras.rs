@@ -79,6 +79,8 @@ const LYRICS_PAUSE: Duration = Duration::from_secs(3);
 /// New songs are picked up this soon after a scan.
 const LYRICS_IDLE: Duration = Duration::from_secs(60);
 const LYRICS_RETRY: Duration = Duration::from_secs(15 * 60);
+/// Between files for songs looked up before `MINIPLY_LYRICS_FILES` was on.
+const LYRICS_BACKLOG_PAUSE: Duration = Duration::from_millis(200);
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Lyrics {
@@ -117,6 +119,121 @@ fn stem(name: &str) -> &str {
 
 fn parent(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(dir, _)| dir)
+}
+
+/// First line of `.lrc` files this server wrote itself (LRC "creator" tag).
+const OWN_LRC_MARK: &str = "[re:Mediaserver]";
+
+/// `MINIPLY_LYRICS_FILES=1`: lyrics found online are also saved next to the
+/// song (`Titel.lrc`, without time stamps `Titel.txt`), so that other players
+/// such as Jellyfin with Finamp find them. Needs write access to the media.
+pub fn lyrics_files_enabled() -> bool {
+    matches!(
+        std::env::var("MINIPLY_LYRICS_FILES")
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str(),
+        "1" | "true" | "on" | "yes"
+    )
+}
+
+/// Extension and content of the file for lyrics found online; `None` for
+/// instrumentals and empty results.
+fn lyrics_file(lyrics: &Lyrics) -> Option<(&'static str, String)> {
+    let filled = |text: &Option<String>| {
+        text.as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned)
+    };
+    if let Some(synced) = filled(&lyrics.synced) {
+        return Some(("lrc", format!("{OWN_LRC_MARK}\n{synced}\n")));
+    }
+    filled(&lyrics.plain).map(|plain| ("txt", format!("{plain}\n")))
+}
+
+/// Writes the lyrics next to the song unless a `.lrc` or `.txt` with the
+/// same name exists already. Never replaces a file. `Ok(true)` when written.
+fn write_lyrics_file(
+    root: &cap_std::fs::Dir,
+    media_path: &str,
+    lyrics: &Lyrics,
+) -> std::io::Result<bool> {
+    let Some((extension, content)) = lyrics_file(lyrics) else {
+        return Ok(false);
+    };
+    let dir = parent(media_path);
+    let name = media_path.rsplit('/').next().unwrap_or(media_path);
+    let base = stem(name);
+    if base.is_empty() || base.starts_with('.') {
+        return Ok(false);
+    }
+    let sibling = |ext: &str| {
+        let file = format!("{base}.{ext}");
+        if dir.is_empty() {
+            file
+        } else {
+            format!("{dir}/{file}")
+        }
+    };
+    if ["lrc", "LRC", "txt", "TXT"]
+        .iter()
+        .any(|ext| root.symlink_metadata(sibling(ext)).is_ok())
+    {
+        return Ok(false);
+    }
+    // Hidden temporary file in the same folder, then linked into place, so a
+    // scan never sees half a file and nothing existing is replaced.
+    let temp = {
+        let file = format!(".miniply-lyrics-{}.part", uuid::Uuid::new_v4());
+        if dir.is_empty() {
+            file
+        } else {
+            format!("{dir}/{file}")
+        }
+    };
+    let mut options = cap_std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    let written = root.open_with(&temp, &options).and_then(|file| {
+        use std::io::Write;
+        let mut file = file.into_std();
+        file.write_all(content.as_bytes())?;
+        file.sync_all()
+    });
+    let linked = written.and_then(|()| root.hard_link(&temp, root, sibling(extension)));
+    let _ = root.remove_file(&temp);
+    match linked {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// Saves found lyrics as a file when `MINIPLY_LYRICS_FILES` is on.
+async fn save_lyrics_file(state: &AppState, media: &Media, lyrics: &Lyrics) {
+    if !lyrics_files_enabled() {
+        return;
+    }
+    let root = state.root.clone();
+    let path = media.path.clone();
+    let lyrics = lyrics.clone();
+    match tokio::task::spawn_blocking(move || write_lyrics_file(&root, &path, &lyrics)).await {
+        Ok(Ok(true)) => tracing::info!("lyrics: saved file for {}", media.path),
+        Ok(Ok(false)) | Err(_) => {}
+        Ok(Err(error)) => {
+            tracing::warn!("lyrics: cannot write file for {}: {error}", media.path)
+        }
+    }
+}
+
+/// Lyrics found online earlier for this song, however old.
+async fn cached_lyrics(state: &AppState, media: &Media) -> Option<Lyrics> {
+    let known = state.metadata.read().await;
+    let entry = known.get(&format!("lyrics:{}", media.id))?;
+    entry
+        .found
+        .then(|| serde_json::from_value::<Lyrics>(entry.value.clone()).ok())
+        .flatten()
 }
 
 /// `Err` when the service is out of order, unlike "no text known".
@@ -366,14 +483,23 @@ pub async fn lyrics(
         list.sort_by_key(|m| !m.name.to_lowercase().ends_with(".lrc"));
         list
     };
+    // A file this server saved itself only has the time stamps; the stored
+    // result also has the text from Genius and the real source.
+    let cached = cached_lyrics(&state, &media).await;
     let local = {
         let state = state.clone();
         let media = media.clone();
         tokio::task::spawn_blocking(move || {
             for file in &siblings {
-                if let Some(found) =
-                    read_text(&state, file).and_then(|t| lyrics_from_text(t, "file"))
+                let Some(text) = read_text(&state, file) else {
+                    continue;
+                };
+                if text.starts_with(OWN_LRC_MARK)
+                    && let Some(cached) = cached
                 {
+                    return Some(cached);
+                }
+                if let Some(found) = lyrics_from_text(text, "file") {
                     return Some(found);
                 }
             }
@@ -527,6 +653,9 @@ async fn online_lyrics(state: &AppState, media: &Media, artist: &str) -> Result<
         };
         let _ = state.store.save_metadata(key.clone(), entry.clone()).await;
         state.metadata.write().await.insert(key, entry);
+        if let Some(found) = &found {
+            save_lyrics_file(state, media, found).await;
+        }
     }
     Ok(LookedUp { found, complete })
 }
@@ -539,6 +668,8 @@ pub fn spawn_lyrics(state: AppState) {
     }
     tokio::spawn(async move {
         tokio::time::sleep(LYRICS_START).await;
+        // Songs whose earlier found lyrics were offered as a file already.
+        let mut saved = std::collections::HashSet::new();
         loop {
             let current = crate::catalog::now();
             let next = {
@@ -550,6 +681,30 @@ pub fn spawn_lyrics(state: AppState) {
                     .find(|m| needs_lyrics(m, known.get(&format!("lyrics:{}", m.id)), current))
                     .cloned()
             };
+            let backlog = if next.is_none() && lyrics_files_enabled() {
+                let catalog = state.catalog.read().await;
+                let known = state.metadata.read().await;
+                catalog
+                    .files
+                    .values()
+                    .filter(|m| m.kind == "audio" && !m.has_lyrics && !saved.contains(&m.id))
+                    .find(|m| {
+                        known
+                            .get(&format!("lyrics:{}", m.id))
+                            .is_some_and(|e| e.found)
+                    })
+                    .cloned()
+            } else {
+                None
+            };
+            if let Some(media) = backlog {
+                saved.insert(media.id.clone());
+                if let Some(lyrics) = cached_lyrics(&state, &media).await {
+                    save_lyrics_file(&state, &media, &lyrics).await;
+                }
+                tokio::time::sleep(LYRICS_BACKLOG_PAUSE).await;
+                continue;
+            }
             let wait = match next {
                 None => LYRICS_IDLE,
                 Some(media) => {
@@ -1208,6 +1363,55 @@ mod tests {
             ..media.clone()
         };
         assert!(!needs_lyrics(&unknown, None, now));
+    }
+
+    #[test]
+    fn found_lyrics_are_saved_next_to_the_song() {
+        let temp = tempfile::tempdir().unwrap();
+        let root =
+            cap_std::fs::Dir::open_ambient_dir(temp.path(), cap_std::ambient_authority()).unwrap();
+        root.create_dir_all("Musik/A").unwrap();
+        let synced = Lyrics {
+            synced: Some("[00:01.00]Eins\n[00:02.00]Zwei\n[00:03.00]Drei".into()),
+            plain: Some("Eins\nZwei\nDrei".into()),
+            source: "lrclib".into(),
+            ..Lyrics::default()
+        };
+        assert!(write_lyrics_file(&root, "Musik/A/01 Song.flac", &synced).unwrap());
+        let text = root.read_to_string("Musik/A/01 Song.lrc").unwrap();
+        assert!(text.starts_with(OWN_LRC_MARK));
+        assert!(text.contains("[00:02.00]Zwei"));
+        assert!(is_synced(&text));
+        // Never twice, and never over an existing file.
+        assert!(!write_lyrics_file(&root, "Musik/A/01 Song.flac", &synced).unwrap());
+        root.write("Musik/A/02 Mine.lrc", "own").unwrap();
+        assert!(!write_lyrics_file(&root, "Musik/A/02 Mine.mp3", &synced).unwrap());
+        assert_eq!(root.read_to_string("Musik/A/02 Mine.lrc").unwrap(), "own");
+        // Text without time stamps becomes .txt; instrumentals get nothing.
+        let plain = Lyrics {
+            plain: Some("Nur Text".into()),
+            source: "genius".into(),
+            ..Lyrics::default()
+        };
+        assert!(write_lyrics_file(&root, "Musik/A/03 Plain.m4a", &plain).unwrap());
+        assert_eq!(
+            root.read_to_string("Musik/A/03 Plain.txt").unwrap(),
+            "Nur Text\n"
+        );
+        let instrumental = Lyrics {
+            instrumental: true,
+            source: "lrclib".into(),
+            ..Lyrics::default()
+        };
+        assert!(!write_lyrics_file(&root, "Musik/A/04 Inst.mp3", &instrumental).unwrap());
+        // No temporary files stay behind.
+        let mut names: Vec<String> = root
+            .read_dir("Musik/A")
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["01 Song.lrc", "02 Mine.lrc", "03 Plain.txt"]);
     }
 
     #[test]
