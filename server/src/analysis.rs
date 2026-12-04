@@ -251,8 +251,10 @@ async fn episode_features(path: &Path) -> Option<Vec<Print>> {
         .ok()??;
     let _ = tokio::time::timeout(Duration::from_secs(10), child.wait()).await;
     let samples: Vec<i16> = data
-        .chunks_exact(2)
-        .map(|b| i16::from_le_bytes([b[0], b[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| i16::from_le_bytes(*b))
         .collect();
     let found = features(&samples);
     (found.len() >= MIN_INTRO_STEPS).then_some(found)
