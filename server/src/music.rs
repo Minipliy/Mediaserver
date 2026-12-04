@@ -618,6 +618,7 @@ pub async fn search(
     let kind = match query.kind.as_str() {
         "album" => "album",
         "song" => "song",
+        "podcast" => return crate::podcasts::search(&state, typed).await,
         _ => return Err(ApiError::bad_request("unknown kind")),
     };
     let (words, parts) = search_words(typed);
@@ -737,6 +738,10 @@ pub struct NewJob {
     pub(crate) title: String,
     pub(crate) artist: Option<String>,
     pub(crate) cover: Option<String>,
+    /// For an episode (`item_id`): the podcast it belongs to, whose catalog
+    /// entry lists the episode's file.
+    #[serde(default)]
+    pub(crate) podcast_id: Option<u64>,
 }
 
 /// Every release of an artist, newest first, from a catalog copy at most
@@ -767,7 +772,12 @@ pub async fn create_job(
     Json(new): Json<NewJob>,
 ) -> Result<Response, ApiError> {
     let directory = directory(&state)?.clone();
-    if !["album", "song"].contains(&new.kind.as_str()) || new.item_id == 0 {
+    let known = match new.kind.as_str() {
+        "album" | "song" => new.podcast_id.is_none(),
+        "episode" => new.podcast_id.is_some_and(|id| id > 0),
+        _ => false,
+    };
+    if !known || new.item_id == 0 {
         return Err(ApiError::bad_request("unknown kind or catalog number"));
     }
     tokio::task::spawn_blocking(move || {
@@ -810,6 +820,7 @@ pub(crate) fn write_job(
             "title": shortened(&new.title),
             "artist": new.artist.as_deref().map(shortened),
             "cover": new.cover.as_deref().map(shortened),
+            "podcast_id": new.podcast_id,
             "created": created,
             "state": "queued",
             "done": 0,

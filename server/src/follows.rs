@@ -6,6 +6,9 @@
 //! anything released since the day of following that was not handed to the
 //! music service before becomes a request. Without the music service set up
 //! (see `music`), the list can still be kept but nothing is loaded.
+//!
+//! Podcasts work the same way: subscribed, the newest episode loads at once
+//! and every later one when it appears in the catalog.
 
 use crate::{ApiError, AppState, catalog::now, music};
 use axum::{Json, extract::State};
@@ -91,6 +94,10 @@ pub fn spawn(state: AppState) {
                     check(&state, &directory, &name, since).await;
                     tokio::time::sleep(ARTIST_PAUSE).await;
                 }
+                for (id, _, _, since) in state.store.podcast_follows().await.unwrap_or_default() {
+                    check_podcast(&state, &directory, id, since, false).await;
+                    tokio::time::sleep(ARTIST_PAUSE).await;
+                }
             }
             tokio::time::sleep(CHECK_EVERY).await;
         }
@@ -120,6 +127,7 @@ async fn check(state: &AppState, directory: &std::path::Path, name: &str, since:
                 .get("cover")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            podcast_id: None,
         };
         let directory = directory.to_owned();
         let filed = tokio::task::spawn_blocking(move || music::write_job(&directory, job)).await;
@@ -132,6 +140,139 @@ async fn check(state: &AppState, directory: &std::path::Path, name: &str, since:
                 .await;
         }
     }
+}
+
+/// GET /v1/music/podcasts/follows
+pub async fn podcast_list(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let podcasts: Vec<Value> = state
+        .store
+        .podcast_follows()
+        .await?
+        .into_iter()
+        .map(|(id, title, cover, since)| json!({"id": id, "title": title, "cover": cover, "since": since}))
+        .collect();
+    Ok(Json(json!({
+        "podcasts": podcasts,
+        "loading": music::jobs_directory(&state).is_some(),
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct PodcastChange {
+    id: u64,
+    #[serde(default)]
+    title: String,
+    cover: Option<String>,
+    follow: bool,
+}
+
+/// POST /v1/music/podcasts/follows `{id, title, cover?, follow}`; answers with the new list.
+pub async fn podcast_change(
+    State(state): State<AppState>,
+    Json(change): Json<PodcastChange>,
+) -> Result<Json<Value>, ApiError> {
+    if change.id == 0 {
+        return Err(ApiError::bad_request("podcast missing"));
+    }
+    if change.follow {
+        let title = change.title.trim().to_owned();
+        if title.is_empty() || title.chars().count() > 200 || title.chars().any(char::is_control) {
+            return Err(ApiError::bad_request("podcast name missing or too long"));
+        }
+        let known = state.store.podcast_follows().await?;
+        let already = known.iter().any(|(id, ..)| *id == change.id);
+        if !already && known.len() >= MAX_FOLLOWS {
+            return Err(ApiError::bad_request("too many podcasts"));
+        }
+        let cover = change
+            .cover
+            .filter(|c| c.starts_with("https://") && c.len() <= 500);
+        state
+            .store
+            .follow_podcast(change.id, title, cover, now())
+            .await?;
+        // The newest episode right away; later ones with the regular check.
+        if !already && let Some(directory) = music::jobs_directory(&state) {
+            let state = state.clone();
+            let id = change.id;
+            tokio::spawn(async move {
+                check_podcast(&state, &directory, id, now(), true).await;
+            });
+        }
+    } else {
+        state.store.unfollow_podcast(change.id).await?;
+    }
+    podcast_list(State(state)).await
+}
+
+async fn check_podcast(
+    state: &AppState,
+    directory: &std::path::Path,
+    id: u64,
+    since: u64,
+    with_newest: bool,
+) {
+    let Ok((podcast, episodes)) = crate::podcasts::newest(state, id).await else {
+        return;
+    };
+    let Ok(queued) = state.store.queued_releases().await else {
+        return;
+    };
+    let title = podcast["title"].as_str().unwrap_or("Podcast").to_owned();
+    for episode in new_episodes(&episodes, &day(since), &queued, with_newest) {
+        let (Some(episode_id), Some(name)) = (episode["id"].as_u64(), episode["title"].as_str())
+        else {
+            continue;
+        };
+        let job = music::NewJob {
+            kind: "episode".into(),
+            item_id: episode_id,
+            title: name.to_owned(),
+            artist: Some(title.clone()),
+            cover: podcast["cover"].as_str().map(str::to_owned),
+            podcast_id: Some(id),
+        };
+        let directory = directory.to_owned();
+        let filed = tokio::task::spawn_blocking(move || music::write_job(&directory, job)).await;
+        if matches!(filed, Ok(Ok(_))) {
+            tracing::info!("new episode of a subscribed podcast requested");
+            let _ = state
+                .store
+                .mark_release_queued(episode_id, title.clone(), name.to_owned())
+                .await;
+        }
+    }
+}
+
+/// Episodes from the day of subscribing on that were not requested before;
+/// on subscribing also the newest one, even if it came out earlier.
+pub fn new_episodes<'a>(
+    episodes: &'a [Value],
+    since_day: &str,
+    queued: &HashSet<u64>,
+    with_newest: bool,
+) -> Vec<&'a Value> {
+    let open = |episode: &&Value| {
+        episode["id"]
+            .as_u64()
+            .is_some_and(|id| !queued.contains(&id))
+    };
+    let mut chosen: Vec<&Value> = episodes
+        .iter()
+        .filter(|episode| {
+            episode["released"]
+                .as_str()
+                .is_some_and(|day| day >= since_day)
+        })
+        .filter(open)
+        .collect();
+    if with_newest
+        && let Some(newest) = episodes.first().filter(open)
+        && !chosen.iter().any(|e| e["id"] == newest["id"])
+    {
+        chosen.push(newest);
+    }
+    chosen
 }
 
 /// Releases from the day of following on that were not requested before.
@@ -185,6 +326,27 @@ mod tests {
         assert_eq!(day(951_782_400), "2000-02-29");
         assert_eq!(day(1_794_700_000), "2026-11-14");
         assert_eq!(day(1_798_761_599), "2026-12-31");
+    }
+
+    #[test]
+    fn podcasts_load_their_newest_and_then_every_new_episode() {
+        let episodes = vec![
+            json!({"id": 3, "title": "Neueste", "released": "2026-11-28"}),
+            json!({"id": 2, "title": "Davor", "released": "2026-11-21"}),
+        ];
+        let none = HashSet::new();
+        let ids = |list: Vec<&Value>| {
+            list.iter()
+                .filter_map(|e| e["id"].as_u64())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(new_episodes(&episodes, "2026-12-02", &none, true)), [3]);
+        assert!(new_episodes(&episodes, "2026-12-02", &none, false).is_empty());
+        assert_eq!(
+            ids(new_episodes(&episodes, "2026-11-21", &none, false)),
+            [3, 2]
+        );
+        assert!(new_episodes(&episodes, "2026-12-02", &HashSet::from([3]), true).is_empty());
     }
 
     #[test]

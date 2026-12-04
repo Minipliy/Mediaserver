@@ -42,7 +42,8 @@ impl Store {
             CREATE TABLE IF NOT EXISTS first_seen (media_id TEXT PRIMARY KEY, at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS push_devices (token TEXT PRIMARY KEY, environment TEXT NOT NULL, seen INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS follows (name TEXT PRIMARY KEY COLLATE NOCASE, since INTEGER NOT NULL);
-            CREATE TABLE IF NOT EXISTS follow_releases (item_id INTEGER PRIMARY KEY, artist TEXT NOT NULL, title TEXT NOT NULL, queued_at INTEGER NOT NULL);")?;
+            CREATE TABLE IF NOT EXISTS follow_releases (item_id INTEGER PRIMARY KEY, artist TEXT NOT NULL, title TEXT NOT NULL, queued_at INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS podcast_follows (podcast_id INTEGER PRIMARY KEY, title TEXT NOT NULL, cover TEXT, since INTEGER NOT NULL);")?;
         Ok(Self(Arc::new(Mutex::new(db))))
     }
 
@@ -172,6 +173,56 @@ impl Store {
         self.run(move |db| {
             db.execute("DELETE FROM follows WHERE name = ?1", [name])
                 .map(|_| ())
+        })
+        .await
+    }
+
+    /// Podcasts whose new episodes load by themselves: (id, title, cover, since).
+    pub async fn podcast_follows(
+        &self,
+    ) -> Result<Vec<(u64, String, Option<String>, u64)>, ApiError> {
+        self.run(|db| {
+            let mut stmt = db.prepare(
+                "SELECT podcast_id, title, cover, since FROM podcast_follows ORDER BY title COLLATE NOCASE",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)? as u64,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, i64>(3)? as u64,
+                ))
+            })?;
+            rows.collect()
+        })
+        .await
+    }
+
+    /// Like `follow`: subscribing again keeps the first date.
+    pub async fn follow_podcast(
+        &self,
+        id: u64,
+        title: String,
+        cover: Option<String>,
+        since: u64,
+    ) -> Result<(), ApiError> {
+        self.run(move |db| {
+            db.execute(
+                "INSERT INTO podcast_follows VALUES (?1, ?2, ?3, ?4) ON CONFLICT(podcast_id) DO NOTHING",
+                params![id as i64, title, cover, since as i64],
+            )
+            .map(|_| ())
+        })
+        .await
+    }
+
+    pub async fn unfollow_podcast(&self, id: u64) -> Result<(), ApiError> {
+        self.run(move |db| {
+            db.execute(
+                "DELETE FROM podcast_follows WHERE podcast_id = ?1",
+                [id as i64],
+            )
+            .map(|_| ())
         })
         .await
     }

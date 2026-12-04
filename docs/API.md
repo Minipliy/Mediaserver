@@ -29,15 +29,18 @@ Eine persönliche Bibliothek mit einem gemeinsamen API-Token. Kein Mehrbenutzers
 | GET | `/v1/subtitles/{id}` | `.srt`/`.vtt`-Datei als UTF-8-WebVTT (`text/vtt`) |
 | POST | `/v1/upload?path=Musik%2FAlbum&name=01.mp3` | Datei als Body hochladen; 201 `{path,bytes}`, 409 wenn vorhanden, 403 wenn `MINIPLY_UPLOADS` aus |
 | POST | `/v1/media/delete` | `{ids:[…]}` (höchstens 5000) verschiebt Audio und Video in den Papierkorb: `{deleted,failed}`; 403 wenn `MINIPLY_DELETES` aus |
-| GET | `/v1/music/search?q=…&kind=album` | Sucht im iTunes-Katalog (`album` oder `song`): `{results:[{id,kind,title,artist,album,year,track_count,seconds,cover}]}` |
+| GET | `/v1/music/search?q=…&kind=album` | Sucht im iTunes-Katalog (`album` oder `song`): `{results:[{id,kind,title,artist,album,year,track_count,seconds,cover}]}`. Mit `kind=podcast`: `{results:[{id,kind,title,artist,genre,episode_count,released,cover}]}` |
+| GET | `/v1/music/podcast?id=…` | Ein Podcast und seine bis zu 50 neuesten Folgen, die eine Datei haben: `{podcast, episodes:[{id,kind,title,released,seconds,description}]}`, neueste zuerst; höchstens eine Stunde alt |
 | GET | `/v1/music/artist?name=…` | Überblick über einen Künstler im iTunes-Katalog: `{latest,popular,albums}` mit Einträgen wie bei der Suche. `latest`: die 5 neuesten Veröffentlichungen, `popular`: bis zu 20 eigene Songs nach Beliebtheit, `albums`: neueste zuerst. Name nicht gefunden: 404 |
 | GET | `/v1/music/jobs` | `{service_online,jobs:[{id,kind,item_id,title,artist,cover,state,done,total,current,missing,message}]}`, neueste zuerst; `state`: `queued`, `running`, `done`, `partial`, `failed`, `cancelled` |
-| POST | `/v1/music/jobs` | `{kind,item_id,title,artist?,cover?}` legt einen Auftrag an: 201; läuft derselbe schon: 200 mit diesem |
+| POST | `/v1/music/jobs` | `{kind,item_id,title,artist?,cover?}` legt einen Auftrag an: 201; läuft derselbe schon: 200 mit diesem. Eine Podcastfolge: `kind` `episode`, `item_id` die Folge, dazu `podcast_id`; der Musik-Dienst lädt die Datei, die der Podcast laut iTunes-Katalog veröffentlicht, nach `Musik/Podcasts/<Podcast>/` |
 | DELETE | `/v1/music/jobs/{id}` | Laufend: 202, stoppt nach dem aktuellen Song. Sonst: 204, Eintrag entfernt |
 | GET | `/v1/progress/{id}` | `{seconds,updated_at}`, zunächst 0 |
 | PUT | `/v1/progress/{id}` | `{seconds:42.5, updated_at?}` speichern, dann 204. `updated_at` (Unix-Sekunden) ist, wann das Gerät die Stelle gespeichert hat, auch offline lange vorher; es gilt immer die neueste Stelle, ein später nachgereichter älterer Stand überschreibt also keinen neueren. Ohne Angabe gilt „jetzt“, Zeiten in der Zukunft werden auf jetzt begrenzt |
 | GET | `/v1/music/follows` | `{follows:[{name,since}], loading}`: Künstler, denen gefolgt wird. `loading` heißt, der Musik-Dienst ist eingerichtet und lädt Neues |
 | POST | `/v1/music/follows` | `{name, follow}` folgt (true) oder entfolgt (false); Antwort wie GET. Höchstens 500 Künstler. Der Server prüft alle 6 Stunden die Veröffentlichungen im iTunes-Katalog und legt für alles, was seit dem Tag des Folgens erschienen ist, einen Musik-Auftrag an (je Veröffentlichung einmal) |
+| GET | `/v1/music/podcasts/follows` | `{podcasts:[{id,title,cover,since}], loading}`: abonnierte Podcasts; `loading` wie bei den Künstlern |
+| POST | `/v1/music/podcasts/follows` | `{id, title, cover?, follow}` abonniert (true) oder beendet das Abo (false); Antwort wie GET. Beim Abonnieren legt der Server sofort einen Auftrag für die neueste Folge an, danach bei jeder Prüfung (alle 6 Stunden) für jede neue Folge, je Folge einmal |
 | GET | `/v1/home` | `{address, fingerprint}`: wo der Server im Heimnetz direkt erreichbar ist (`https://192.168.178.42:8443`) und der SHA-256-Fingerabdruck seines eigenen Zertifikats; 404 wenn `MINIPLY_HOME_BIND` nicht gesetzt ist |
 
 `/v1/library`, `/v1/metadata`, `/v1/playlists` und `/v1/music/follows` senden ein `ETag`. Wer es als `If-None-Match` zurückschickt, bekommt bei unveränderter Antwort `304 Not Modified` ohne Inhalt.

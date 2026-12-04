@@ -52,8 +52,8 @@ const CANDIDATE_FACTOR: usize = 2;
 const SKIPPED_GENRES: [u64; 2] = [457, 95]; // audiobooks, kids
 const CHART_COUNTRIES: [&str; 8] = ["de", "us", "gb", "fr", "at", "ch", "ca", "au"];
 const LISTENBRAINZ_RANGES: [&str; 4] = ["all_time", "year", "quarter", "month"];
-/// What the music search reads from a catalog entry.
-const KEPT_FIELDS: [&str; 18] = [
+/// What the music and podcast search reads from a catalog entry.
+const KEPT_FIELDS: [&str; 22] = [
     "wrapperType",
     "kind",
     "artistId",
@@ -72,7 +72,14 @@ const KEPT_FIELDS: [&str; 18] = [
     "releaseDate",
     "collectionType",
     "primaryGenreName",
+    // Podcasts: the large cover, the episode's file and a short description.
+    "artworkUrl600",
+    "episodeUrl",
+    "episodeFileExtension",
+    "description",
 ];
+/// Only the start of a podcast episode's description is shown.
+const DESCRIPTION_CHARS: usize = 300;
 
 /// Who asks Apple: the app (at once), loading ahead (shortly paced) or the
 /// background copy (paced, and only while the app is quiet).
@@ -339,7 +346,13 @@ fn trimmed(item: &Value) -> Value {
     let kept: Map<String, Value> = fields
         .iter()
         .filter(|(key, _)| KEPT_FIELDS.contains(&key.as_str()))
-        .map(|(key, value)| (key.clone(), value.clone()))
+        .map(|(key, value)| match (key.as_str(), value.as_str()) {
+            ("description", Some(text)) => (
+                key.clone(),
+                Value::String(text.chars().take(DESCRIPTION_CHARS).collect()),
+            ),
+            _ => (key.clone(), value.clone()),
+        })
         .collect();
     Value::Object(kept)
 }
@@ -672,6 +685,21 @@ mod tests {
         let kept = trimmed(&item);
         assert_eq!(kept.as_object().unwrap().len(), 3);
         assert!(kept.get("previewUrl").is_none());
+    }
+
+    #[test]
+    fn podcast_episodes_keep_their_file_and_a_short_description() {
+        let item = serde_json::json!({
+            "wrapperType": "podcastEpisode", "trackId": 2, "episodeUrl": "https://cdn.example/2.mp3",
+            "description": "x".repeat(2000), "artworkUrl600": "https://is1-ssl.mzstatic.com/b.jpg"
+        });
+        let kept = trimmed(&item);
+        assert_eq!(kept["episodeUrl"], "https://cdn.example/2.mp3");
+        assert_eq!(
+            kept["description"].as_str().unwrap().len(),
+            DESCRIPTION_CHARS
+        );
+        assert!(kept.get("artworkUrl600").is_some());
     }
 
     #[test]

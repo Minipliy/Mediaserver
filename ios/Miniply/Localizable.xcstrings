@@ -8087,6 +8087,26 @@
         }
       }
     },
+    "Restliches Album laden · %lld Titel, %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download rest of album · %lld songs, %@"
+          }
+        }
+      }
+    },
+    "Restliches Album im WLAN laden · %lld Titel, %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download rest of album on Wi‑Fi · %lld songs, %@"
+          }
+        }
+      }
+    },
     "Nicht mehr vormerken" : {
       "localizations" : {
         "en" : {

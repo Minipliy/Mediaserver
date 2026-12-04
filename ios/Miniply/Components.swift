@@ -232,6 +232,19 @@ struct MediaActionsMenu: View {
                         : Label("Herunterladen · \(byteLabel(media.downloadMedia.bytes))", systemImage: "arrow.down.circle")
                 }
             }
+            // One song of an album is here: the rest of it with one tap.
+            if media.kind == "audio", model.localURL(media) != nil || model.downloading.contains(media.id),
+               let album = model.album(for: media) {
+                let missing = album.tracks.filter { model.localURL($0) == nil && !model.downloading.contains($0.id) && !model.isWaiting($0) }
+                if !missing.isEmpty {
+                    let size = byteLabel(missing.reduce(0) { $0 + $1.downloadMedia.bytes })
+                    Button { Task { await model.downloadAll(missing) } } label: {
+                        model.mustWaitForWiFi
+                            ? Label(String(localized: "Restliches Album im WLAN laden · \(missing.count) Titel, \(size)"), systemImage: "wifi")
+                            : Label(String(localized: "Restliches Album laden · \(missing.count) Titel, \(size)"), systemImage: "square.stack.3d.down.right")
+                    }
+                }
+            }
             if let url = model.localURL(media) {
                 ShareLink(item: url) { Label(String(localized: "Datei teilen"), systemImage: "square.and.arrow.up") }
             }
