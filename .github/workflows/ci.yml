@@ -40,9 +40,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.x"
-      - name: Ensure rsync
-        # check-musik-update.py runs rsync; ubuntu-latest ships it, but be explicit.
-        run: command -v rsync || (sudo apt-get update && sudo apt-get install -y rsync)
+      - name: Install ffmpeg and rsync
+        # check-musik-update.py needs ffmpeg, ffprobe and rsync; check-untertitel.py uses ffmpeg too.
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg rsync
       - name: Shell syntax
         run: for script in scripts/*.sh; do sh -n "$script"; done
       - name: Python checks
