@@ -1,0 +1,55 @@
+# Same checks as scripts/check.sh, minus the iOS build (needs a Mac).
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  server:
+    name: Server (fmt, test, clippy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+      - name: cargo fmt
+        run: cargo fmt --manifest-path server/Cargo.toml -- --check
+      - name: cargo test
+        run: cargo test --manifest-path server/Cargo.toml --locked
+      - name: cargo clippy
+        run: cargo clippy --manifest-path server/Cargo.toml --locked --all-targets -- -D warnings
+
+  scripts:
+    name: Scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Ensure rsync
+        # check-musik-update.py runs rsync; ubuntu-latest ships it, but be explicit.
+        run: command -v rsync || (sudo apt-get update && sudo apt-get install -y rsync)
+      - name: Shell syntax
+        run: for script in scripts/*.sh; do sh -n "$script"; done
+      - name: Python checks
+        run: |
+          python3 scripts/check-vps-regression.py
+          python3 scripts/check-pi-einrichten.py
+          python3 scripts/check-untertitel.py
+          python3 scripts/check-musik-update.py
+          python3 scripts/check-wlan-waechter.py
+          python3 scripts/check-ausfall-waechter.py
