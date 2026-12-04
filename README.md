@@ -76,6 +76,8 @@ Der Server streamt Originaldateien oder vorab erzeugte iPhone-Wiedergabekopien *
 | [docs/EXTRAS.md](docs/EXTRAS.md) | Zusatzfunktionen: Musik über den Server laden, Untertitel erzeugen, Ausfall-Warnung, WLAN-Wächter, Netzlaufwerk. |
 | [docs/MEDIA_FORMATS.md](docs/MEDIA_FORMATS.md) | Welche Dateien abspielbar sind und wie man andere umwandelt. |
 | [docs/VIDEOS_HOCHLADEN.md](docs/VIDEOS_HOCHLADEN.md) | Videos mit automatisch erzeugten Untertiteln hochladen. |
+| [docs/JELLYFIN.md](docs/JELLYFIN.md) | Jellyfin auf dem Pi als Alternative zur eigenen App: dieselben Ordner, fertige kostenlose Apps. |
+| [docs/VAULTWARDEN.md](docs/VAULTWARDEN.md) | Nicht Teil des Mediaservers: eigener Passwort-Tresor (Vaultwarden) auf dem VPS für die Bitwarden-Apps. |
 | [docs/API.md](docs/API.md) | Die Schnittstelle des Servers. |
 
 ## Für Entwickler

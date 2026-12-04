@@ -2,10 +2,13 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="robots" content="noindex,nofollow">
 <meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Miniply">
+<link rel="manifest" href="/web/manifest.webmanifest">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Mediaserver</title>
 <link rel="icon" href="/web/icon.png">
@@ -33,7 +36,8 @@
 </section>
 
 <div id="app" hidden>
-  <header class="top">
+  <header id="kopf" class="top">
+    <div id="kopf-titel"></div>
     <div class="search">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg>
       <input id="suche" type="search" placeholder="Suchen" aria-label="In der ganzen Bibliothek suchen">
@@ -62,15 +66,23 @@
 
 <div id="jetzt" class="now-playing" hidden role="dialog" aria-modal="true" aria-label="Wiedergabe">
   <div id="jetzt-hintergrund" class="now-backdrop" aria-hidden="true"></div>
+  <div class="now-scroll">
   <div class="now-inner">
-    <button id="jetzt-schliessen" class="grabber" type="button" aria-label="Großen Player schließen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg></button>
+    <div class="now-bar">
+      <button id="jetzt-schliessen" class="icon-button" type="button" aria-label="Großen Player schließen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg></button>
+      <strong class="now-bar-title">Jetzt läuft</strong>
+      <button id="jetzt-songtext" class="icon-button" type="button" aria-label="Songtext" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12h5"/></svg></button>
+      <button id="jetzt-liste" class="icon-button" type="button" aria-label="Als Nächstes" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12"/><circle class="fill" cx="4" cy="6" r="1.2"/><circle class="fill" cx="4" cy="12" r="1.2"/><circle class="fill" cx="4" cy="18" r="1.2"/></svg></button>
+      <button id="jetzt-timer" class="icon-button" type="button" aria-label="Schlaf-Timer" aria-pressed="false" aria-haspopup="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg></button>
+    </div>
     <div class="now-stage">
       <img id="jetzt-cover" class="now-cover" alt="">
       <div id="jetzt-text" class="lyrics" hidden aria-live="off"></div>
     </div>
-    <div class="now-title-row">
-      <div class="now-text"><strong id="jetzt-titel" title="Zum Album"></strong><span id="jetzt-kuenstler"></span></div>
+    <div class="now-text"><strong id="jetzt-titel" title="Zum Album"></strong><span id="jetzt-kuenstler"></span></div>
+    <div class="now-actions">
       <button id="jetzt-herz" class="icon-button heart" type="button" aria-label="Zu Lieblingssongs hinzufügen" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7.5-4.6-9.2-9.4C1.6 7.2 3.8 4 7.2 4c2 0 3.6 1.1 4.8 2.8C13.2 5.1 14.8 4 16.8 4c3.4 0 5.6 3.2 4.4 6.6C19.5 15.4 12 20 12 20z"/></svg></button>
+      <button id="jetzt-mehr" class="icon-button" type="button" aria-label="Aktionen für diesen Titel" aria-haspopup="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><circle class="fill" cx="7.8" cy="12" r="1.3"/><circle class="fill" cx="12" cy="12" r="1.3"/><circle class="fill" cx="16.2" cy="12" r="1.3"/></svg></button>
     </div>
     <div class="now-seek">
       <input id="position" type="range" min="0" max="0" step="0.1" value="0" aria-label="Position im Titel">
@@ -88,13 +100,11 @@
       <input id="lautstaerke" type="range" min="0" max="1" step="0.01" value="1" aria-label="Lautstärke">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path class="fill" d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>
     </div>
-    <div class="now-bottom">
-      <button id="jetzt-songtext" class="icon-button small" type="button" aria-label="Songtext" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12h5"/></svg></button>
-      <button id="jetzt-timer" class="icon-button small" type="button" aria-label="Schlaf-Timer" aria-pressed="false" aria-haspopup="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg></button>
-      <button id="jetzt-mehr" class="icon-button small" type="button" aria-label="Aktionen für diesen Titel" aria-haspopup="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle class="fill" cx="5.5" cy="12" r="1.6"/><circle class="fill" cx="12" cy="12" r="1.6"/><circle class="fill" cx="18.5" cy="12" r="1.6"/></svg></button>
-      <button id="jetzt-liste" class="icon-button small" type="button" aria-label="Als Nächstes" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h12M4 12h12M4 18h8M19 15v6M16 18h6"/></svg></button>
-    </div>
-    <ol id="jetzt-warteschlange" class="queue" hidden aria-label="Als Nächstes"></ol>
+  </div>
+  <section id="als-naechstes" class="up-next" aria-labelledby="als-naechstes-titel">
+    <h3 id="als-naechstes-titel">Als Nächstes</h3>
+    <ol id="jetzt-warteschlange" class="queue" aria-label="Als Nächstes"></ol>
+  </section>
   </div>
   <audio id="audio" preload="auto"></audio>
 </div>

@@ -14,6 +14,7 @@ mod ops;
 mod organize;
 mod personal;
 mod playback;
+pub mod podcasts;
 mod store;
 mod stream;
 mod text;
@@ -299,6 +300,11 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/music/search", get(music::search))
         .route("/v1/music/artist", get(music::artist))
         .route("/v1/music/preview", get(music::preview))
+        .route("/v1/music/podcast", get(podcasts::episodes))
+        .route(
+            "/v1/music/podcasts/follows",
+            get(follows::podcast_list).post(follows::podcast_change),
+        )
         .route("/v1/music/jobs", get(music::jobs).post(music::create_job))
         .route(
             "/v1/music/follows",

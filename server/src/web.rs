@@ -1,4 +1,4 @@
-//! The browser player under `/web/`: three files built into the program.
+//! The browser player under `/web/`: its few files built into the program.
 //!
 //! It signs in with the same token as the app and uses only the API below
 //! `/v1/` and the signed `/stream/` addresses, so it needs no session of its
@@ -15,6 +15,8 @@ const INDEX: &str = include_str!("../web/index.html");
 const SCRIPT: &str = include_str!("../web/app.js");
 const STYLE: &str = include_str!("../web/app.css");
 const ICON: &[u8] = include_bytes!("../web/icon.png");
+/// Lets "Zum Home-Bildschirm" open the player as an app of its own.
+const MANIFEST: &str = include_str!("../web/manifest.webmanifest");
 
 /// Only the player's own files; pictures and subtitles arrive as blobs (catalog
 /// covers on an artist page come straight from Apple's image host), media
@@ -54,6 +56,10 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
             get(|| async { file(STYLE, "text/css; charset=utf-8") }),
         )
         .route("/web/icon.png", get(|| async { file(ICON, "image/png") }))
+        .route(
+            "/web/manifest.webmanifest",
+            get(|| async { file(MANIFEST, "application/manifest+json") }),
+        )
 }
 
 #[cfg(test)]
@@ -92,5 +98,13 @@ mod tests {
             !SCRIPT.contains("innerHTML"),
             "texts go through textContent"
         );
+    }
+
+    #[test]
+    fn the_home_screen_app_starts_in_the_player() {
+        let manifest: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
+        assert_eq!(manifest["start_url"], "/web/");
+        assert_eq!(manifest["display"], "standalone");
+        assert!(INDEX.contains("/web/manifest.webmanifest"));
     }
 }

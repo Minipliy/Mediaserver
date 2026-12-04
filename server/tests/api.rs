@@ -1696,6 +1696,32 @@ async fn music_requests_wait_for_the_service() {
     let bad = json!({"kind": "playlist", "item_id": 1, "title": "x"});
     let (status, _, _) = f.call("POST", "/v1/music/jobs", true, Some(bad), &[]).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+    // A podcast episode names its podcast, whose catalog entry lists the file.
+    for bad in [
+        json!({"kind": "episode", "item_id": 11, "title": "Folge"}),
+        json!({"kind": "episode", "item_id": 11, "title": "Folge", "podcast_id": 0}),
+        json!({"kind": "album", "item_id": 11, "title": "x", "podcast_id": 7}),
+    ] {
+        let (status, _, _) = f.call("POST", "/v1/music/jobs", true, Some(bad), &[]).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let episode = json!({"kind": "episode", "item_id": 11, "title": "Folge", "artist": "Podcast", "podcast_id": 7});
+    let (status, _, body) = f
+        .call("POST", "/v1/music/jobs", true, Some(episode), &[])
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let filed: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(filed["podcast_id"], 7);
+    let (status, _, _) = f
+        .call(
+            "DELETE",
+            &format!("/v1/music/jobs/{}", filed["id"].as_str().unwrap()),
+            true,
+            None,
+            &[],
+        )
+        .await;
+    assert!(status.is_success());
 
     // Progress from the service; a running job is only asked to stop.
     std::fs::write(
@@ -1816,4 +1842,69 @@ async fn deleting_moves_files_to_the_trash() {
     let (_, body) = call(app, vec![pdf], TOKEN).await;
     assert_eq!(body["deleted"], 0);
     assert!(root.join("Serien/Show/notes.pdf").exists());
+}
+
+#[tokio::test]
+async fn podcasts_can_be_subscribed() {
+    let f = Fixture::new().await;
+    let (status, _, body) = f
+        .call("GET", "/v1/music/podcasts/follows", true, None, &[])
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let empty: Value = serde_json::from_slice(&body).unwrap();
+    assert!(empty["podcasts"].as_array().unwrap().is_empty());
+    // Without the music service the subscription is kept, nothing is loaded.
+    assert_eq!(empty["loading"], false);
+    let subscribe = json!({"id": 7, "title": "Marktplausch", "cover": "https://is1-ssl.mzstatic.com/a.jpg", "follow": true});
+    let (status, _, body) = f
+        .call(
+            "POST",
+            "/v1/music/podcasts/follows",
+            true,
+            Some(subscribe.clone()),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let list: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(list["podcasts"][0]["id"], 7);
+    assert_eq!(list["podcasts"][0]["title"], "Marktplausch");
+    // Again keeps one entry with the first date.
+    let since = list["podcasts"][0]["since"].clone();
+    let (_, _, body) = f
+        .call(
+            "POST",
+            "/v1/music/podcasts/follows",
+            true,
+            Some(subscribe),
+            &[],
+        )
+        .await;
+    let again: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(again["podcasts"].as_array().unwrap().len(), 1);
+    assert_eq!(again["podcasts"][0]["since"], since);
+    for bad in [
+        json!({"id": 0, "title": "x", "follow": true}),
+        json!({"id": 8, "title": " ", "follow": true}),
+    ] {
+        let (status, _, _) = f
+            .call("POST", "/v1/music/podcasts/follows", true, Some(bad), &[])
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let (_, _, body) = f
+        .call(
+            "POST",
+            "/v1/music/podcasts/follows",
+            true,
+            Some(json!({"id": 7, "follow": false})),
+            &[],
+        )
+        .await;
+    let gone: Value = serde_json::from_slice(&body).unwrap();
+    assert!(gone["podcasts"].as_array().unwrap().is_empty());
+    let (status, _, _) = f
+        .call("GET", "/v1/music/podcasts/follows", false, None, &[])
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
