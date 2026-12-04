@@ -12,7 +12,7 @@ const state = {
   seriesById: new Map(), episodeInfo: new Map(), seriesInfo: new Map(), movieInfo: new Map(), albumInfo: new Map(), artistInfo: new Map(),
   watched: new Map(), lastPlayed: new Map(), cursor: 0, progress: new Map(),
   favorites: new Map(), plays: new Map(), ownPlays: new Map(), playlists: [], albumFavorite: new Map(), skipped: new Map(),
-  follows: { supported: false, loading: false, list: [] },
+  follows: { supported: false, loading: false, list: [] }, podcastFollows: { supported: false, list: [] },
 };
 const art = new Map();
 const $ = (id) => document.getElementById(id);
@@ -684,12 +684,7 @@ const views = {
       text("p", "Bibliothek", "settings-head"),
       el("ul", "settings-list settings-group", linkRow("#musik/finden", "Musik finden"), linkRow("#hochladen", "Hochladen"), linkRow("#dateien", "SSD durchsuchen"),
         row("Titel · Alben", `${state.songs.length} · ${state.albums.length}`), row("Serien · Filme", `${state.series.length} · ${state.movies.length}`), row("Gesehen", `${seen} Folgen und Filme`)),
-      ...(state.follows.supported ? [text("p", "Künstler, denen du folgst", "settings-head"),
-        el("ul", "settings-list settings-group", ...(state.follows.list.length ? state.follows.list.map((f) => el("li", "",
-          link(`#musik/interpret/${encodeURIComponent(f.name)}`, f.name), button("Entfolgen", "plain-button", () => setFollowing(f.name, false))))
-          : [el("li", "", text("span", "Noch niemand. Tippe auf der Seite eines Künstlers auf „Folgen“.", "muted"))])),
-        text("p", state.follows.loading ? "Veröffentlicht einer dieser Künstler etwas Neues, lädt dein Server es automatisch und zeigt es auf der Startseite."
-          : "Auf deinem Server ist der Musik-Dienst nicht eingerichtet: Die Künstler werden gemerkt, neue Songs aber nicht geladen.", "settings-caption")] : []),
+      ...(state.follows.supported || state.podcastFollows.supported ? automaticSection() : []),
       text("p", "Wiedergabe", "settings-head"),
       el("ul", "settings-list settings-group", label("Lautstärke angleichen", normalize), label("Untertitel", subtitles)),
       text("p", "Gleicht unterschiedlich laute Songs an. Untertitel gibt es, wenn neben dem Video eine .srt-Datei liegt.", "settings-caption"),
@@ -1288,7 +1283,14 @@ function render() {
   }
   const decodedSub = section === "serien" && sub ? decodeURIComponent(sub) : sub;
   const id = rest.length ? decodeURIComponent(rest.join("/")) : undefined;
-  $("inhalt").replaceChildren(...view(decodedSub, id).filter(Boolean));
+  let parts = view(decodedSub, id).filter(Boolean);
+  // Wie in der App: Die Suche steht nur unter dem großen Titel von Musik und Videos.
+  // Der Titel wandert dafür in den Kopf; das Suchfeld selbst bleibt stehen und behält den Fokus.
+  const root = (section === "musik" && !["album", "interpret", "playlist", "finden"].includes(sub)) || ["videos", "filme"].includes(section) || (section === "serien" && !sub);
+  $("kopf").hidden = !(root || searching);
+  if (searching) parts = parts.slice(1);
+  else $("kopf-titel").replaceChildren(...(root ? [parts.shift()] : []));
+  $("inhalt").replaceChildren(...parts);
   markPlaying();
 }
 
@@ -1477,15 +1479,61 @@ function addToQueue(...tracks) {
 }
 function renderQueue() {
   const list = $("jetzt-warteschlange");
-  list.replaceChildren(...player.queue.slice(player.index, player.index + 30).map((track, offset) => {
+  // Wie „Als Nächstes“ unter dem Player der App: nur was danach kommt.
+  const next = player.queue.slice(player.index + 1, player.index + 31);
+  list.replaceChildren(...next.map((track, offset) => {
     const b = el("button", "", cover(track.art, "small"), el("span", "", text("strong", track.title), text("small", track.artist || "")));
     b.type = "button";
-    b.addEventListener("click", () => playAudio(player.queue, player.index + offset));
-    return el("li", offset === 0 ? "current" : "", b);
+    b.addEventListener("click", () => playAudio(player.queue, player.index + 1 + offset));
+    return el("li", "", b);
   }));
+  $("als-naechstes").hidden = next.length === 0;
 }
-function openNowPlaying() { if (player.index >= 0) { $("jetzt").hidden = false; document.body.style.overflow = "hidden"; $("jetzt-schliessen").focus(); } }
+function openNowPlaying() {
+  if (player.index < 0) return;
+  $("jetzt").hidden = false; document.body.style.overflow = "hidden";
+  $("jetzt").scrollTop = 0; $("jetzt").querySelector(".now-scroll").scrollTop = 0;
+  $("jetzt-schliessen").focus({ preventScroll: true });
+}
 function closeNowPlaying() { if ($("jetzt").hidden) return; $("jetzt").hidden = true; document.body.style.overflow = ""; $("mini-oeffnen").focus({ preventScroll: true }); }
+
+/// Wie in der App: ganz oben nach unten ziehen schließt den großen Player.
+function pullDownToClose() {
+  const sheet = $("jetzt"), scroller = sheet.querySelector(".now-scroll");
+  const CLOSE_DISTANCE = 130, CLOSE_SPEED = 0.9; // Pixel, Pixel pro Millisekunde
+  let start = null;
+  const reset = () => { sheet.classList.remove("dragging"); sheet.style.transform = ""; };
+  scroller.addEventListener("touchstart", (event) => {
+    if (event.touches.length !== 1 || scroller.scrollTop > 0 || event.target.closest("input, .lyrics")) { start = null; return; }
+    start = { y: event.touches[0].clientY, x: event.touches[0].clientX, time: event.timeStamp, pulling: false, distance: 0 };
+  }, { passive: true });
+  scroller.addEventListener("touchmove", (event) => {
+    if (!start) return;
+    const dy = event.touches[0].clientY - start.y, dx = event.touches[0].clientX - start.x;
+    if (!start.pulling) {
+      if (dy < 8 || Math.abs(dx) > dy || scroller.scrollTop > 0) { if (Math.abs(dy) > 8 || Math.abs(dx) > 8) start = null; return; }
+      start.pulling = true; sheet.classList.add("dragging");
+    }
+    event.preventDefault();
+    start.distance = dy;
+    sheet.style.transform = `translateY(${Math.max(0, dy)}px)`;
+  }, { passive: false });
+  const finish = (event) => {
+    if (!start?.pulling) { start = null; return; }
+    const speed = start.distance / Math.max(1, event.timeStamp - start.time);
+    start = null;
+    sheet.classList.remove("dragging");
+    if (sheet.style.transform && (parseFloat(sheet.style.transform.slice(11)) >= CLOSE_DISTANCE || speed >= CLOSE_SPEED)) {
+      sheet.classList.add("settling"); sheet.style.transform = "translateY(100%)";
+      setTimeout(() => { sheet.classList.remove("settling"); reset(); closeNowPlaying(); }, 250);
+    } else {
+      sheet.classList.add("settling"); sheet.style.transform = "";
+      setTimeout(() => sheet.classList.remove("settling"), 250);
+    }
+  };
+  scroller.addEventListener("touchend", finish);
+  scroller.addEventListener("touchcancel", () => { start = null; reset(); });
+}
 
 async function updateSession(track) {
   if (!("mediaSession" in navigator)) return;
@@ -1531,14 +1579,18 @@ function setupAudio() {
     if (track) { toggleFavorite(track.id); updateHeart(); }
   });
   $("jetzt-liste").addEventListener("click", () => {
-    const list = $("jetzt-warteschlange"); list.hidden = !list.hidden;
-    $("jetzt-liste").setAttribute("aria-pressed", String(!list.hidden));
+    const section = $("als-naechstes");
+    if (section.hidden) { toast("Danach kommt nichts mehr"); return; }
+    // Nicht scrollIntoView: das würde auch die feste Ebene darum verschieben.
+    const scroller = $("jetzt").querySelector(".now-scroll");
+    scroller.scrollTo({ top: section.offsetTop - 12, behavior: "smooth" });
   });
   $("jetzt-titel").addEventListener("click", () => {
     const t = player.queue[player.index];
     if (t?.albumId) { closeNowPlaying(); location.hash = `#musik/album/${encodeURIComponent(t.albumId)}`; }
   });
   document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !$("jetzt").hidden) closeNowPlaying(); });
+  pullDownToClose();
   if ("mediaSession" in navigator) {
     navigator.mediaSession.setActionHandler("play", () => a.play());
     navigator.mediaSession.setActionHandler("pause", () => a.pause());
@@ -1667,6 +1719,43 @@ async function loadFollows() {
     const answer = await json("/v1/music/follows");
     state.follows = { supported: true, loading: answer.loading, list: answer.follows || [] };
   } catch { state.follows = { supported: false, loading: false, list: [] }; }
+  try {
+    const answer = await json("/v1/music/podcasts/follows");
+    state.podcastFollows = { supported: true, list: answer.podcasts || [] };
+  } catch { state.podcastFollows = { supported: false, list: [] }; }
+}
+const isSubscribed = (id) => state.podcastFollows.list.some((p) => String(p.id) === String(id));
+/// Abonniert: Der Server lädt sofort die neueste Folge und danach jede neue.
+async function setSubscribed(podcast, on) {
+  try {
+    const answer = await (await send("/v1/music/podcasts/follows", "POST", { id: Number(podcast.id), title: podcast.title, cover: podcast.cover || null, follow: on })).json();
+    state.podcastFollows = { supported: true, list: answer.podcasts || [] };
+    toast(on ? `„${podcast.title}“ abonniert: die neueste Folge wird geladen, neue kommen automatisch` : `„${podcast.title}“ nicht mehr abonniert`);
+    render();
+  } catch (error) { toast(`Hat nicht geklappt: ${error.message}`); }
+}
+function subscribeButton(podcast) {
+  const on = isSubscribed(podcast.id);
+  const b = iconButton(on ? "check" : "plus", on ? "Abonniert" : "Abonnieren", `secondary${on ? " on" : ""}`, () => setSubscribed(podcast, !on));
+  b.setAttribute("aria-pressed", String(on));
+  b.title = on ? "Neue Folgen werden nicht mehr automatisch geladen" : "Lädt die neueste Folge und danach jede neue automatisch";
+  return b;
+}
+/// Was der Server von selbst lädt: Künstler und Podcasts, mit Knopf zum Beenden.
+function automaticSection() {
+  const artists = state.follows.supported ? state.follows.list : [];
+  const podcasts = state.podcastFollows.supported ? state.podcastFollows.list : [];
+  const rows = [
+    ...artists.map((f) => el("li", "", link(`#musik/interpret/${encodeURIComponent(f.name)}`, f.name), text("span", "Neue Songs", "muted"),
+      button("Entfolgen", "plain-button", () => setFollowing(f.name, false)))),
+    ...podcasts.map((p) => el("li", "", link(`#musik/finden/podcast/${p.id}`, p.title), text("span", "Neue Folgen", "muted"),
+      button("Abo beenden", "plain-button", () => setSubscribed(p, false)))),
+  ];
+  return [text("p", "Automatisch laden", "settings-head"),
+    el("ul", "settings-list settings-group automatic", ...(rows.length ? rows
+      : [el("li", "", text("span", "Noch nichts. Folge einem Künstler auf seiner Seite oder abonniere einen Podcast.", "muted"))])),
+    text("p", state.follows.loading ? "Neue Songs und Folgen lädt dein Server selbst (Prüfung alle 6 Stunden) und zeigt Musik auf der Startseite."
+      : "Auf deinem Server ist der Musik-Dienst nicht eingerichtet: Es wird gemerkt, aber nichts geladen.", "settings-caption")];
 }
 const isFollowing = (name) => state.follows.list.some((f) => f.name.toLowerCase() === name.toLowerCase());
 async function setFollowing(name, on) {
@@ -1757,8 +1846,9 @@ const finder = { query: "", kind: "song", results: [] };
 function finderView(path) {
   clearInterval(finderTimer);
   const [kind, id] = (path || "").split("/");
+  if (kind === "podcast" && id) return podcastView(id);
   if (kind && id) return previewView(kind, id);
-  const input = el("input"); input.type = "search"; input.placeholder = "Song oder Album suchen"; input.value = finder.query;
+  const input = el("input"); input.type = "search"; input.placeholder = "Song, Album oder Podcast suchen"; input.value = finder.query;
   input.setAttribute("aria-label", "Im iTunes-Katalog suchen");
   const results = el("div");
   const showResults = () => results.replaceChildren(...(finder.results.length ? [el("ul", "tracks", ...finder.results.map(resultRow))] :
@@ -1776,7 +1866,7 @@ function finderView(path) {
   const form = el("form", "finder-form", input, button("Suchen", "primary", () => {}));
   form.lastChild.type = "submit";
   form.addEventListener("submit", (event) => { event.preventDefault(); search(); });
-  const kinds = el("div", "segmented", ...[["song", "Songs"], ["album", "Alben"]].map(([value, label]) => {
+  const kinds = el("div", "segmented", ...[["song", "Songs"], ["album", "Alben"], ["podcast", "Podcasts"]].map(([value, label]) => {
     const b = button(label, "", () => { finder.kind = value; for (const other of kinds.children) other.setAttribute("aria-pressed", String(other === b)); search(); });
     b.setAttribute("aria-pressed", String(finder.kind === value));
     return b;
@@ -1789,9 +1879,17 @@ function finderView(path) {
   setTimeout(() => input.focus(), 0);
   return [navBar("#musik/alben", "Musik"), pageTitle("Musik finden"),
     text("p", "Sucht im iTunes-Katalog. Was du auswählst, lädt der Server in deine Bibliothek. Nutze das nur für Inhalte, für die du die Rechte hast.", "muted small-note"),
-    form, kinds, results, jobs];
+    form, kinds, results, jobs, ...(state.follows.supported || state.podcastFollows.supported ? automaticSection() : [])];
 }
 function resultRow(result) {
+  if (result.kind === "podcast") {
+    const row = el("button", "track with-cover", catalogCover(result, false),
+      el("div", "", text("strong", result.title), text("span", [result.artist, result.genre].filter(Boolean).join(" · "))),
+      text("span", result.episode_count ? `${result.episode_count} Folgen` : "", "time"));
+    row.type = "button";
+    row.addEventListener("click", () => { location.hash = `#musik/finden/podcast/${result.id}`; });
+    return el("li", "", row);
+  }
   const row = el("button", "track with-cover", catalogCover(result, false),
     el("div", "", text("strong", `${result.title}${result.explicit ? " 🅴" : ""}`), text("span", [result.kind === "album" ? releaseLabel(result) : null, result.artist, result.album, result.year].filter(Boolean).join(" · "))),
     text("span", result.kind === "album" ? (result.track_count ? `${result.track_count} Titel` : "") : (result.seconds ? clock(result.seconds) : ""), "time"));
@@ -1812,10 +1910,44 @@ function previewView(kind, id) {
       } catch (error) { toast(`Konnte den Auftrag nicht anlegen: ${error.message}`); load.disabled = false; }
     });
     const head = el("div", "detail-head", catalogCover(item, true),
-      el("div", "", text("h2", item.title), text("p", [item.artist, releaseLabel(item), item.year].filter(Boolean).join(" · "), "muted")));
+      el("div", "", text("h2", item.title), text("p", [item.artist, releaseLabel(item), item.year].filter(Boolean).join(" · "), "muted"),
+        state.follows.supported && item.artist ? followButton(item.artist) : null));
     const list = el("ol", "preview-tracks", ...(preview.tracks || []).map((t) => el("li", "", text("span", `${t.title}${t.explicit ? " 🅴" : ""}`),
       text("span", [t.artist !== item.artist ? t.artist : null, t.seconds ? clock(t.seconds) : null].filter(Boolean).join(" · "), "muted"))));
     holder.replaceChildren(head, el("div", "button-row", load), list);
+  }).catch((error) => holder.replaceChildren(emptyNote(`Nicht verfügbar: ${error.message}`)));
+  return [navBar("#musik/finden", "Musik finden"), holder];
+}
+/// Ein Podcast mit seinen neuesten Folgen; der Server lädt die Datei, die der Podcast selbst veröffentlicht.
+function podcastView(id) {
+  const holder = el("div", "", text("p", "Lädt …", "muted"));
+  const day = (value) => value ? new Date(`${value}T12:00:00`).toLocaleDateString("de-DE", { day: "numeric", month: "short", year: "numeric" }) : "";
+  json(`/v1/music/podcast?id=${encodeURIComponent(id)}`).then(({ podcast, episodes }) => {
+    const order = async (episode, buttonElement) => {
+      buttonElement.disabled = true;
+      try {
+        await send("/v1/music/jobs", "POST", { kind: "episode", item_id: episode.id, podcast_id: podcast.id, title: episode.title,
+          artist: podcast.title, cover: podcast.cover || null });
+        toast(`„${episode.title}“ wird geladen`);
+        buttonElement.textContent = "Wird geladen";
+      } catch (error) { toast(`Konnte den Auftrag nicht anlegen: ${error.message}`); buttonElement.disabled = false; }
+    };
+    const head = el("div", "detail-head", catalogCover(podcast, true),
+      el("div", "", text("h2", podcast.title), text("p", [podcast.artist, podcast.genre].filter(Boolean).join(" · "), "muted")));
+    const newest = episodes[0];
+    const latest = newest ? iconButton("download", "Neueste Folge laden", "primary", () => order(newest, latest)) : null;
+    const subscribe = state.podcastFollows.supported ? subscribeButton(podcast) : null;
+    const list = el("ul", "episodes-to-load", ...episodes.map((episode) => {
+      const load = button("Laden", "secondary small", () => order(episode, load));
+      load.setAttribute("aria-label", `„${episode.title}“ auf den Server laden`);
+      return el("li", "", el("div", "", text("strong", episode.title),
+        text("span", [day(episode.released), episode.seconds ? clock(episode.seconds) : null].filter(Boolean).join(" · "), "muted"),
+        episode.description ? text("small", episode.description, "muted") : null), load);
+    }));
+    holder.replaceChildren(head, el("div", "button-row", latest, subscribe),
+      subscribe ? text("p", isSubscribed(podcast.id) ? "Abonniert: Jede neue Folge lädt dein Server automatisch." : "Abonnieren lädt die neueste Folge und danach jede neue automatisch.", "muted small-note") : null,
+      episodes.length ? list : emptyNote("Zu diesem Podcast stehen im Katalog keine ladbaren Folgen."),
+      text("p", "Die Folgen landen in Musik → Podcasts, jeder Podcast als eigenes Album.", "muted small-note"));
   }).catch((error) => holder.replaceChildren(emptyNote(`Nicht verfügbar: ${error.message}`)));
   return [navBar("#musik/finden", "Musik finden"), holder];
 }
@@ -1947,7 +2079,11 @@ function setupKeys() {
     const active = document.activeElement;
     // Regler und Häkchen sind kein Textfeld: dort sollen die Kürzel weiter wirken.
     const typing = (active?.tagName === "INPUT" && !["range", "checkbox", "button"].includes(active.type)) || ["TEXTAREA", "SELECT"].includes(active?.tagName) || active?.isContentEditable;
-    if (event.key === "/" && !typing) { event.preventDefault(); $("suche").focus(); return; }
+    if (event.key === "/" && !typing) {
+      event.preventDefault();
+      if ($("kopf").hidden) { location.hash = "#musik/titel"; setTimeout(() => $("suche").focus(), 50); } else $("suche").focus();
+      return;
+    }
     if (typing || !$("video-ebene").hidden) return;
     if (event.key === " ") { event.preventDefault(); toggleAudio(); }
     // ⌘ ← / ⌘ → sind im Browser auch „Zurück“ und „Vorwärts“; das darf nicht zusätzlich die Seite wechseln.
