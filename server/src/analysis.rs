@@ -254,7 +254,7 @@ async fn episode_features(path: &Path) -> Option<Vec<Print>> {
         .as_chunks::<2>()
         .0
         .iter()
-        .map(|b| i16::from_le_bytes(*b))
+        .map(|&b| i16::from_le_bytes(b))
         .collect();
     let found = features(&samples);
     (found.len() >= MIN_INTRO_STEPS).then_some(found)

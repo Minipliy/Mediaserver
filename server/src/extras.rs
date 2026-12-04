@@ -27,11 +27,11 @@ pub fn decode_text(bytes: &[u8]) -> String {
             .as_chunks::<2>()
             .0
             .iter()
-            .map(|c| {
+            .map(|&c| {
                 if little {
-                    u16::from_le_bytes(*c)
+                    u16::from_le_bytes(c)
                 } else {
-                    u16::from_be_bytes(*c)
+                    u16::from_be_bytes(c)
                 }
             })
             .collect();
