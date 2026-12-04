@@ -63,9 +63,7 @@ Website zum Projekt: <https://mediaserver.minipliy.net>
 | Samba | Macht die SSD für den Finder zugänglich; eine getrennte Anmeldung erlaubt Dateiübertragungen vom Mac. |
 | WireGuard und Caddy | Verbinden Pi und VPS verschlüsselt und stellen den HTTPS-Zugang für die App bereit. |
 
-Der Server streamt Originaldateien oder vorab erzeugte iPhone-Wiedergabekopien **ohne Echtzeit-Transcoding**. Direkt unterstützte Formate bleiben unverändert. Für andere Codecs kann FFmpeg einmalig passende MP4-/M4A-Kopien vorbereiten; die App verwendet sie anschließend für Streaming und Downloads. Die Originale bleiben erhalten. Für Streaming unterwegs muss der Upload des Heimanschlusses die Bitrate der jeweils verwendeten Datei tragen.
-
-Der Server streamt Originaldateien oder vorab erzeugte iPhone-Wiedergabekopien **ohne Echtzeit-Transcoding**. Für Formate, die das iPhone nicht direkt abspielt, kann FFmpeg einmalig passende Kopien erzeugen ([Medienformate](docs/MEDIA_FORMATS.md)).
+Der Server streamt Originaldateien oder vorab erzeugte iPhone-Wiedergabekopien **ohne Echtzeit-Transcoding**. Direkt unterstützte Formate bleiben unverändert. Für andere Codecs kann FFmpeg einmalig passende MP4-/M4A-Kopien vorbereiten; die App verwendet sie anschließend für Streaming und Downloads. Die Originale bleiben erhalten ([Medienformate](docs/MEDIA_FORMATS.md)). Für Streaming unterwegs muss der Upload des Heimanschlusses die Bitrate der jeweils verwendeten Datei tragen.
 
 ## Dokumentation
 
