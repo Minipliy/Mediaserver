@@ -923,12 +923,15 @@ function albumView(id) {
   const more = el("button", "round-button", icon("more"));
   more.type = "button"; more.setAttribute("aria-label", "Albumaktionen"); more.setAttribute("aria-haspopup", "menu");
   more.addEventListener("click", () => showMenu(more, albumActions(album)));
-  return [backdrop(album.cover), navBar("#musik/alben", "Alben", heart, more),
+  const parts = [backdrop(album.cover), navBar("#musik/alben", "Alben", heart, more),
     hero({ art: album.cover, title: album.title, accent: album.artist ? artistLink(album.artist) : null,
       meta: [album.info?.genre, album.info?.year, `${album.tracks.length} Titel`, minutes(total)].filter(Boolean).join(" · "),
       actions: [playButton("Abspielen", () => playCollection(album.id, album.tracks, -1)), shuffleButton(() => playCollection(album.id, album.tracks, 0, true))] }),
     description(album.info?.description), trackList(album.tracks, { numbered: true, collection: album.id }),
     album.info?.copyright ? text("p", album.info.copyright, "copyright") : null];
+  const shows = podcastShows(album.tracks);
+  if (shows.length) parts[2].querySelector(".hero-text").insertBefore(libraryPodcastButtons(shows), parts[2].querySelector(".actions"));
+  return parts;
 }
 /// Zurück links, Knöpfe rechts: die Leiste oben auf Detailseiten der App.
 function navBar(href, label, ...buttons) { return el("div", "navbar", backLink(href, label), el("div", "navbar-buttons", ...buttons)); }
@@ -970,7 +973,10 @@ function artistView(name) {
   const head = hero({ art: null, shape: "round", title: name, meta: [info?.genre, info?.short_description].filter(Boolean)[0] || `${songs.length} Titel`,
     actions: songs.length ? [playButton("Abspielen", () => playAudio(songs, 0)), shuffleButton(() => playAudio(shuffled(songs), 0))] : [] });
   head.firstChild.replaceWith(picture);
-  if (state.follows.supported) head.querySelector(".hero-text").insertBefore(followButton(name), head.querySelector(".actions"));
+  // Podcasts aus der Mediathek: abonnieren statt dem Interpreten folgen, sonst kämen nie neue Folgen.
+  const shows = podcastShows(songs);
+  const headButton = shows.length ? libraryPodcastButtons(shows) : state.follows.supported ? followButton(name) : null;
+  if (headButton) head.querySelector(".hero-text").insertBefore(headButton, head.querySelector(".actions"));
   const catalogHolder = el("div", "", ...librarySections(name, albums, songs));
   loadArtistCatalog(name).then((catalog) => {
     if (catalog && $("inhalt").contains(catalogHolder)) catalogHolder.replaceChildren(...catalogSections(catalog, name, albums));
@@ -1740,6 +1746,32 @@ function subscribeButton(podcast) {
   b.setAttribute("aria-pressed", String(on));
   b.title = on ? "Neue Folgen werden nicht mehr automatisch geladen" : "Lädt die neueste Folge und danach jede neue automatisch";
   return b;
+}
+/// Titel, die der Musik-Dienst als Podcastfolge geladen hat, liegen unter „Podcasts/<Podcast>/“.
+const isPodcastTrack = (t) => /(^|\/)Podcasts\/[^/]+\/[^/]+$/.test(t.path || "");
+/// Die Podcasts (Albumnamen), wenn die Titel alle Podcastfolgen sind; sonst keine.
+function podcastShows(tracks) {
+  if (!tracks.length || !state.podcastFollows.supported || !tracks.every(isPodcastTrack)) return [];
+  return [...new Set(tracks.map((t) => t.album).filter(Boolean))];
+}
+/// Podcast im Katalog zu einem Namen aus der Mediathek, je Name nur einmal gesucht.
+const podcastLookups = new Map();
+function catalogPodcast(title) {
+  if (!podcastLookups.has(title)) {
+    const lookup = json(`/v1/music/search?q=${encodeURIComponent(title)}&kind=podcast`)
+      .then((answer) => (answer.results || []).find((p) => p.title.toLowerCase() === title.toLowerCase()) || null)
+      .catch(() => { podcastLookups.delete(title); return null; });
+    podcastLookups.set(title, lookup);
+  }
+  return podcastLookups.get(title);
+}
+/// „Abonnieren“ für Podcasts aus der Mediathek; sobald der Katalog den Podcast kennt.
+function libraryPodcastButtons(shows) {
+  const holder = el("div", "podcast-subscribe");
+  for (const title of shows) {
+    catalogPodcast(title).then((podcast) => { if (podcast) holder.append(subscribeButton(podcast)); });
+  }
+  return holder;
 }
 /// Was der Server von selbst lädt: Künstler und Podcasts, mit Knopf zum Beenden.
 function automaticSection() {
