@@ -6,9 +6,10 @@ Description=Log temperature, throttling and memory of the Pi once a minute
 [Service]
 Type=simple
 ExecStart=/bin/sh /usr/local/lib/miniply/pi-zustand.sh
-DynamicUser=yes
-# vcgencmd braucht /dev/vcio, das gehört der Gruppe video.
-SupplementaryGroups=video
+# Läuft als root, aber nur lesend: Mit DynamicUser läge das Protokoll unter /var/log/private
+# und wäre ohne sudo nicht lesbar. vcgencmd braucht außerdem /dev/vcio.
+ProtectSystem=strict
+PrivateTmp=true
 LogsDirectory=miniply-zustand
 LogsDirectoryMode=0755
 Restart=always
