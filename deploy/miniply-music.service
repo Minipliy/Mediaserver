@@ -38,6 +38,7 @@ CapabilityBoundingSet=
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 ReadOnlyPaths=/mnt/media /var/lib/miniply
 ReadWritePaths=/mnt/media/Musik /var/lib/miniply/music-jobs
+# Auf dem Pi gelten strengere Grenzen aus scripts/setup-speicherschutz.sh (300M/450M).
 MemoryMax=600M
 TasksMax=64
 

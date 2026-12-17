@@ -1,0 +1,28 @@
+# Schreibt jede Minute Temperatur, Drosselung und Speicher in /var/log/miniply-zustand/zustand.log.
+# Einrichten: scripts/setup-speicherschutz.sh
+[Unit]
+Description=Log temperature, throttling and memory of the Pi once a minute
+
+[Service]
+Type=simple
+ExecStart=/bin/sh /usr/local/lib/miniply/pi-zustand.sh
+DynamicUser=yes
+# vcgencmd braucht /dev/vcio, das gehört der Gruppe video.
+SupplementaryGroups=video
+LogsDirectory=miniply-zustand
+LogsDirectoryMode=0755
+Restart=always
+RestartSec=10
+# Soll auch dann weiterschreiben, wenn der Speicher knapp wird.
+OOMScoreAdjust=-500
+MemoryMax=30M
+NoNewPrivileges=true
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
