@@ -8,6 +8,7 @@ python3 scripts/check-untertitel.py
 python3 scripts/check-musik-update.py
 python3 scripts/check-wlan-waechter.py
 python3 scripts/check-ausfall-waechter.py
+sh -n deploy/pi-zustand.sh
 if [ "${MINIPLY_FORMAT_TESTS:-0}" = 1 ]; then
     python3 scripts/check-media-formats.py
     python3 scripts/check-hls.py
